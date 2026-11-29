@@ -6,7 +6,7 @@ No-op detection uses Ollama's [Clef](https://ollama.com/library/clef) decision m
 
 ## Requirements
 
-- Rust (edition 2024)
+- Rust (edition 2024): run `mise install` to get the pinned toolchain from `mise.toml`, or use any Rust 1.88+
 - [`gh`](https://cli.github.com/), logged in (`gh auth login`)
 - Ollama with Clef: run `ollama pull clef` for local use, or have an Ollama Cloud API key
 - Optional, for AI grouping: the [`claude`](https://claude.com/claude-code) CLI, logged in, or any AI provider with an OpenAI-compatible API (see `GROUPING_PROVIDER` below)
