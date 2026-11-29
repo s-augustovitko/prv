@@ -1,0 +1,44 @@
+[package]
+name = "prv"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+
+[dependencies]
+dotenvy = "0.15"
+ratatui = "0.30"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+ureq = { version = "3", features = ["json"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+unused_qualifications = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "deny", priority = -1 }
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+clone_on_ref_ptr = "deny"
+dbg_macro = "deny"
+expect_used = "deny"
+get_unwrap = "deny"
+if_then_some_else_none = "deny"
+map_with_unused_argument_over_ranges = "deny"
+needless_raw_strings = "deny"
+panic = "deny"
+print_stdout = "deny"
+rc_buffer = "deny"
+redundant_clone = "deny"
+redundant_type_annotations = "deny"
+string_lit_chars_any = "deny"
+todo = "deny"
+unimplemented = "deny"
+unnecessary_self_imports = "deny"
+unneeded_field_pattern = "deny"
+unwrap_used = "deny"
+# Readability over micro-optimizations.
+format_collect = "allow"
+format_push_string = "allow"

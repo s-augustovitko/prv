@@ -1,0 +1,343 @@
+use super::*;
+use ratatui::style::{Color, Modifier, Style};
+
+use crate::app::{App, Screen};
+use crate::diff::FileContent;
+use crate::review::Tab;
+use crate::test_support::{TempDir, file, hunk};
+use crate::ui::test_helpers::{
+    app, diff_texts, draw_app, grouped, review_state_ref, review_state_with, reviewing, state_mut,
+    texts,
+};
+use crate::verdict::Verdict;
+
+#[test]
+fn diff_shows_colored_lines_and_markers() {
+    let dir = TempDir::new();
+    let mut app = reviewing(&dir);
+    let screenshot = draw_app(&app, 100, 12);
+    let text = screenshot.text();
+    assert!(text.contains(" src/a.rs "));
+    assert!(text.contains("@@ -1 +1 @@ fn main()"));
+    assert!(text.contains(" same    x"), "tabs are expanded");
+    assert_eq!(screenshot.style_of("@@ -1 +1 @@ fn").fg, Some(Color::Cyan));
+    assert_eq!(screenshot.style_of("-old").fg, Some(Color::Red));
+    assert_eq!(screenshot.style_of("+new").fg, Some(Color::Green));
+    state_mut(&mut app).selected = 1;
+    let screenshot = draw_app(&app, 100, 12);
+    assert!(screenshot.text().contains("? unchecked: Ollama down"));
+}
+
+#[test]
+fn checking_hunks_show_a_marker_and_progress() {
+    let dir = TempDir::new();
+    let mut app = reviewing(&dir);
+    state_mut(&mut app).verdicts[1][0] = Verdict::Checking;
+    state_mut(&mut app).selected = 1;
+    let text = draw_app(&app, 100, 12).text();
+    assert!(text.contains("… checking"));
+    assert!(text.contains("checking 2/3 hunks…"));
+}
+
+#[test]
+fn files_without_hunks_show_a_description() {
+    let dir = TempDir::new();
+    let mut app = reviewing(&dir);
+    state_mut(&mut app).selected = 2;
+    assert!(
+        draw_app(&app, 100, 12)
+            .text()
+            .contains("binary file changed")
+    );
+    let mut renamed = file("new.rs", FileContent::NoTextChanges);
+    renamed.old_path = Some("old.rs".to_string());
+    assert_eq!(description(&renamed), "renamed from old.rs");
+    assert_eq!(
+        description(&file("a", FileContent::NoTextChanges)),
+        "no content changes"
+    );
+    assert_eq!(
+        description(&file("a", FileContent::TooLarge)),
+        "no diff to show (binary or too large)"
+    );
+    assert_eq!(description(&file("a", FileContent::Hunks(Vec::new()))), "");
+}
+
+#[test]
+fn diff_is_empty_without_a_selected_file() {
+    let dir = TempDir::new();
+    let mut app = reviewing(&dir);
+    state_mut(&mut app).tab = Tab::Unit;
+    let text = draw_app(&app, 100, 12).text();
+    assert!(!text.contains("@@"));
+}
+
+#[test]
+fn diff_lines_have_old_and_new_line_numbers() {
+    let dir = TempDir::new();
+    let mut app = reviewing(&dir);
+    assert_eq!(
+        diff_texts(&app, 10, 80),
+        [
+            "▸ 1 no-op hunk hidden, see the No-ops tab",
+            "@@ -1 +1 @@ fn main()",
+            "1   │ -old",
+            "  1 │ +new",
+            "2 2 │  same    x",
+        ]
+    );
+    state_mut(&mut app).tab = Tab::NoOps;
+    assert_eq!(diff_texts(&app, 2, 80), ["@@ -9 +9 @@", "  9 │ +second"]);
+}
+
+#[test]
+fn diff_scroll_starts_the_window_lower() {
+    let dir = TempDir::new();
+    let mut app = reviewing(&dir);
+    state_mut(&mut app).diff_scroll = 2;
+    assert_eq!(diff_texts(&app, 2, 80), ["1   │ -old", "  1 │ +new"]);
+    assert_eq!(diff_texts(&app, 0, 80), Vec::<String>::new());
+}
+
+#[test]
+fn line_number_columns_fit_the_largest_number() {
+    let dir = TempDir::new();
+    let mut state = review_state_with(|pr| {
+        pr.files[0].content = FileContent::Hunks(vec![
+            hunk("@@ -1 +1 @@", &[" same"]),
+            hunk("@@ -99 +100 @@", &["+second"]),
+        ]);
+    });
+    state.verdicts[0][1] = Verdict::Real;
+    let app = app(&dir, Screen::Review(Box::new(state)));
+    assert_eq!(
+        diff_texts(&app, 10, 80),
+        [
+            "@@ -1 +1 @@",
+            "  1   1 │  same",
+            "@@ -99 +100 @@",
+            "    100 │ +second",
+        ]
+    );
+}
+
+#[test]
+fn diff_scroll_past_the_end_shows_the_last_line() {
+    let dir = TempDir::new();
+    let mut app = reviewing(&dir);
+    state_mut(&mut app).diff_scroll = 99;
+    assert_eq!(diff_texts(&app, 5, 80), ["2 2 │  same    x"]);
+}
+
+#[test]
+fn sideways_scroll_moves_the_text_but_not_the_line_numbers() {
+    let dir = TempDir::new();
+    let mut app = reviewing(&dir);
+    state_mut(&mut app).diff_hscroll = 1;
+    assert_eq!(
+        diff_texts(&app, 5, 80)[2..],
+        ["1   │ old", "  1 │ new", "2 2 │ same    x"]
+    );
+    state_mut(&mut app).diff_hscroll = 50;
+    assert_eq!(diff_texts(&app, 5, 80)[2], "1   │");
+}
+
+#[test]
+fn hidden_noop_hunks_are_announced_first() {
+    let dir = TempDir::new();
+    let mut app = reviewing(&dir);
+    let screenshot = draw_app(&app, 100, 12);
+    assert!(
+        screenshot
+            .text()
+            .contains("▸ 1 no-op hunk hidden, see the No-ops tab")
+    );
+    let style = screenshot.style_of("▸ 1 no-op");
+    assert_eq!(style.fg, Some(Color::LightBlue));
+    assert!(style.add_modifier.contains(Modifier::ITALIC));
+    state_mut(&mut app).tab = Tab::NoOps;
+    assert!(!draw_app(&app, 100, 12).text().contains("hidden"));
+}
+
+#[test]
+fn hidden_hunks_note_counts_hunks() {
+    assert_eq!(
+        hidden_hunks_note(1).to_string(),
+        "▸ 1 no-op hunk hidden, see the No-ops tab"
+    );
+    assert_eq!(
+        hidden_hunks_note(2).to_string(),
+        "▸ 2 no-op hunks hidden, see the No-ops tab"
+    );
+}
+
+#[test]
+fn diff_shows_the_scroll_position() {
+    let dir = TempDir::new();
+    let mut app = reviewing(&dir);
+    assert!(draw_app(&app, 100, 12).text().contains(" line 1/5 "));
+    state_mut(&mut app).diff_scroll = 2;
+    assert!(draw_app(&app, 100, 12).text().contains(" line 3/5 "));
+    state_mut(&mut app).diff_scroll = 99;
+    assert!(draw_app(&app, 100, 12).text().contains(" line 5/5 "));
+    state_mut(&mut app).tab = Tab::Unit;
+    assert!(!draw_app(&app, 100, 12).text().contains(" line "));
+}
+
+#[test]
+fn selected_group_shows_every_file_with_a_separator() {
+    let dir = TempDir::new();
+    let app = grouped(&dir);
+    let text = draw_app(&app, 100, 16).text();
+    assert!(text.contains(" Core logic · 2 files "), "{text}");
+    let state = review_state_ref(&app);
+    let lines = visible_diff_lines(state, &state.diff_layout(), 20, 30);
+    assert_eq!(
+        texts(&lines),
+        [
+            " src/a.rs",
+            "▸ 1 no-op hunk hidden, see the No-ops tab",
+            "@@ -1 +1 @@ fn main()",
+            "1   │ -old",
+            "  1 │ +new",
+            "2 2 │  same    x",
+            " src/b.rs",
+            "@@ -1 +1 @@",
+            "  1 │ +b",
+            "? unchecked: Ollama down",
+        ]
+    );
+    assert_eq!(lines.len(), state.diff_line_count());
+    for separator in [&lines[0], &lines[6]] {
+        assert_eq!(separator.style.bg, Some(Color::Cyan));
+        assert_eq!(separator.width(), 30);
+    }
+}
+
+#[test]
+fn group_diff_scrolls_across_separators() {
+    let dir = TempDir::new();
+    let mut app = grouped(&dir);
+    state_mut(&mut app).diff_scroll = 5;
+    assert_eq!(diff_texts(&app, 2, 30), ["2 2 │  same    x", " src/b.rs"]);
+}
+
+#[test]
+fn diff_title_names_the_file_or_the_group() {
+    let dir = TempDir::new();
+    let mut app = grouped(&dir);
+    let title = |app: &App| {
+        let state = review_state_ref(app);
+        diff_title(state, &state.selected_files())
+    };
+    assert_eq!(title(&app), " Core logic · 2 files ");
+    state_mut(&mut app).selected = 1;
+    assert_eq!(title(&app), " src/a.rs ");
+    state_mut(&mut app).selected = 3;
+    assert_eq!(title(&app), " Assets · 1 file ");
+    state_mut(&mut app).selected = 99;
+    assert_eq!(title(&app), "");
+}
+
+#[test]
+fn search_box_shows_the_text_cursor_and_match_count() {
+    let dir = TempDir::new();
+    let mut app = reviewing(&dir);
+    app.searching = true;
+    state_mut(&mut app).search = "e".to_string();
+    let screenshot = draw_app(&app, 100, 12);
+    assert!(
+        screenshot.text().contains(" /e█  2 matches "),
+        "{}",
+        screenshot.text()
+    );
+    let style = screenshot.style_of("/e█");
+    assert_eq!(
+        (style.fg, style.bg),
+        (Some(Color::Black), Some(Color::Yellow))
+    );
+    app.searching = false;
+    state_mut(&mut app).search = "new".to_string();
+    assert!(draw_app(&app, 100, 12).text().contains(" /new  1 match "));
+    state_mut(&mut app).search.clear();
+    assert!(!draw_app(&app, 100, 12).text().contains(" /"));
+}
+
+#[test]
+fn matches_are_highlighted_in_lines_and_headers() {
+    let dir = TempDir::new();
+    let mut app = reviewing(&dir);
+    state_mut(&mut app).search = "NEW".to_string();
+    let screenshot = draw_app(&app, 100, 12);
+    let hit = screenshot.style_of("new");
+    assert_eq!((hit.fg, hit.bg), (Some(Color::Black), Some(Color::Yellow)));
+    assert_eq!(screenshot.style_of("+new").fg, Some(Color::Green));
+    state_mut(&mut app).search = "main".to_string();
+    let screenshot = draw_app(&app, 100, 12);
+    assert_eq!(screenshot.style_of("main()").bg, Some(Color::Yellow));
+    assert_eq!(screenshot.style_of("@@ -1").fg, Some(Color::Cyan));
+}
+
+#[test]
+fn highlighted_splits_text_around_every_match() {
+    let style = Style::new().fg(Color::Red);
+    let spans = highlighted("abAB", "ab", style);
+    let parts: Vec<&str> = spans.iter().map(|span| span.content.as_ref()).collect();
+    assert_eq!(parts, ["", "ab", "", "AB", ""]);
+    assert_eq!(spans[1].style.bg, Some(Color::Yellow));
+    assert_eq!(spans[0].style, style);
+    assert_eq!(highlighted("abc", "", style).len(), 1);
+    assert_eq!(highlighted("abc", "z", style).len(), 1);
+}
+
+#[test]
+fn highlighting_falls_back_to_plain_text_when_lowercase_changes_lengths() {
+    let style = Style::new();
+    let spans = highlighted("İx", "x", style);
+    assert_eq!(spans.len(), 1);
+    assert_eq!(spans[0].content, "İx");
+}
+
+#[test]
+fn markers_without_a_verdict_are_empty() {
+    assert_eq!(marker(None).to_string(), "");
+    assert_eq!(marker(Some(&Verdict::Real)).to_string(), "");
+}
+
+#[test]
+fn highlighting_falls_back_when_lowercase_moves_char_boundaries() {
+    // "İ" grows and the Kelvin sign shrinks when lowercased: same length, other boundaries.
+    let text = "İİ\u{212A}";
+    assert_eq!(text.len(), text.to_lowercase().len());
+    let spans = highlighted(text, "k", Style::new());
+    assert_eq!(spans.len(), 1);
+    assert_eq!(spans[0].content, text);
+}
+
+#[test]
+fn headers_scroll_sideways_with_the_code() {
+    let dir = TempDir::new();
+    let mut app = reviewing(&dir);
+    state_mut(&mut app).diff_hscroll = 3;
+    assert_eq!(diff_texts(&app, 2, 80)[1], "-1 +1 @@ fn main()");
+}
+
+#[test]
+fn sideways_scroll_counts_screen_columns() {
+    assert_eq!(scrolled("文件x", 2), "件x");
+    assert_eq!(scrolled("文件x", 4), "x");
+    assert_eq!(
+        scrolled("文件x", 3),
+        "x",
+        "half a wide character is skipped whole"
+    );
+    assert_eq!(scrolled("a\tb", 2), "   b");
+}
+
+#[test]
+fn unread_untracked_files_say_why() {
+    assert_eq!(
+        description(&file("a", FileContent::NotRead)),
+        "not read: over the untracked file limits, or unreadable"
+    );
+}

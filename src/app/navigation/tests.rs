@@ -1,0 +1,209 @@
+use super::*;
+
+use ratatui::crossterm::event::{KeyCode, KeyModifiers};
+
+use crate::app::REFRESHING;
+use crate::app::test_helpers::{
+    app, check, loaded, open, press, press_with, review, review_mut, sample_pr,
+};
+use crate::app::{Effect, Focus};
+use crate::diff::FileContent;
+use crate::github::PrArg;
+use crate::review::{Row, Tab};
+use crate::test_support::{TempDir, file, file_with_hunks, hunk, pr_ref, pull_request};
+
+#[test]
+fn selection_follows_the_file_when_rows_change() {
+    let dir = TempDir::new();
+    let mut app = app(&dir);
+    let jobs = open(&mut app);
+    press(&mut app, KeyCode::Char('j'));
+    assert_eq!(review(&app).rows()[review(&app).selected], Row::File(1));
+    check(&mut app, &jobs[0], Ok(1.0));
+    check(&mut app, &jobs[1], Ok(1.0));
+    assert_eq!(review(&app).rows()[review(&app).selected], Row::File(1));
+}
+
+#[test]
+fn selection_moves_to_the_nearest_row_when_its_file_leaves() {
+    let dir = TempDir::new();
+    let mut app = app(&dir);
+    let jobs = open(&mut app);
+    press(&mut app, KeyCode::Char('j'));
+    review_mut(&mut app).diff_scroll = 3;
+    check(&mut app, &jobs[2], Ok(1.0));
+    let state = review(&app);
+    assert_eq!(state.selected, 1);
+    assert_eq!(state.rows()[1], Row::File(2));
+    assert_eq!(state.diff_scroll, 0);
+}
+
+#[test]
+fn file_list_movement_is_clamped_and_resets_the_diff_scroll() {
+    let dir = TempDir::new();
+    let mut app = app(&dir);
+    open(&mut app);
+    review_mut(&mut app).diff_scroll = 2;
+    press(&mut app, KeyCode::Up);
+    assert_eq!(review(&app).diff_scroll, 2, "no move, no reset");
+    press(&mut app, KeyCode::PageDown);
+    assert_eq!((review(&app).selected, review(&app).diff_scroll), (2, 0));
+    press(&mut app, KeyCode::PageUp);
+    assert_eq!(review(&app).selected, 0);
+    press(&mut app, KeyCode::End);
+    assert_eq!(review(&app).selected, 2);
+    press(&mut app, KeyCode::Home);
+    assert_eq!(review(&app).selected, 0);
+}
+
+#[test]
+fn diff_movement_scrolls_within_the_diff() {
+    let dir = TempDir::new();
+    let mut app = app(&dir);
+    open(&mut app);
+    press(&mut app, KeyCode::Char('l'));
+    press(&mut app, KeyCode::Char('j'));
+    assert_eq!(review(&app).diff_scroll, 1);
+    press(&mut app, KeyCode::End);
+    let last = review(&app).diff_line_count() - 1;
+    assert_eq!(review(&app).diff_scroll, last);
+    press(&mut app, KeyCode::Down);
+    assert_eq!(review(&app).diff_scroll, last);
+    press(&mut app, KeyCode::Char('k'));
+    assert_eq!(review(&app).diff_scroll, last - 1);
+    press(&mut app, KeyCode::Home);
+    assert_eq!(review(&app).diff_scroll, 0);
+    assert_eq!(review(&app).selected, 0);
+}
+
+#[test]
+fn moved_clamps_to_the_list() {
+    assert_eq!(moved(0, Move::By(-1), 3), 0);
+    assert_eq!(moved(1, Move::By(5), 3), 2);
+    assert_eq!(moved(1, Move::Start, 3), 0);
+    assert_eq!(moved(0, Move::End, 3), 2);
+    assert_eq!(moved(0, Move::By(1), 0), 0);
+    assert_eq!(moved(0, Move::End, 0), 0);
+}
+
+#[test]
+fn next_tab_wraps_both_ways() {
+    assert_eq!(next_tab(Tab::Changes, -1), Tab::NoOps);
+    assert_eq!(next_tab(Tab::NoOps, 1), Tab::Changes);
+    assert_eq!(next_tab(Tab::Unit, 1), Tab::Functional);
+}
+
+#[test]
+fn refresh_resets_the_scroll_when_the_selected_file_is_gone() {
+    let dir = TempDir::new();
+    let mut app = app(&dir);
+    open(&mut app);
+    press(&mut app, KeyCode::Down);
+    review_mut(&mut app).diff_scroll = 1;
+    let mut refreshed = sample_pr();
+    refreshed.files.remove(1);
+    app.handle_message(loaded(&app, Ok(refreshed)));
+    assert_eq!(review(&app).selected, 1);
+    assert_eq!(review(&app).diff_scroll, 0);
+}
+
+#[test]
+fn refresh_keeps_the_list_scroll() {
+    let dir = TempDir::new();
+    let mut app = app(&dir);
+    let many = || {
+        let files = (0..20)
+            .map(|index| file(&format!("f{index:02}.png"), FileContent::Binary))
+            .collect();
+        pull_request(files)
+    };
+    app.handle_message(loaded(&app, Ok(many())));
+    app.resize(60, 14);
+    for _ in 0..10 {
+        press(&mut app, KeyCode::Down);
+    }
+    for _ in 0..5 {
+        press(&mut app, KeyCode::Up);
+    }
+    assert_eq!((review(&app).selected, review(&app).list_offset), (5, 3));
+    app.handle_message(loaded(&app, Ok(many())));
+    assert_eq!(
+        (review(&app).selected, review(&app).list_offset),
+        (5, 3),
+        "the list does not jump"
+    );
+}
+
+#[test]
+fn r_refreshes_the_pr_and_keeps_the_view() {
+    let dir = TempDir::new();
+    let mut app = app(&dir);
+    open(&mut app);
+    press(&mut app, KeyCode::Tab);
+    press(&mut app, KeyCode::Char('1'));
+    press(&mut app, KeyCode::Down);
+    press(&mut app, KeyCode::Char('l'));
+    press(&mut app, KeyCode::Down);
+    review_mut(&mut app).search = "d".to_string();
+    assert_eq!(
+        press(&mut app, KeyCode::Char('r')),
+        [Effect::OpenPr {
+            arg: PrArg::Url(pr_ref()),
+            request: app.pr_request
+        }]
+    );
+    assert_eq!(app.status, REFRESHING);
+    let mut refreshed = sample_pr();
+    refreshed.files.insert(
+        0,
+        file_with_hunks("src/new.rs", vec![hunk("@@ -1 +1 @@", &["+n"])]),
+    );
+    app.handle_message(loaded(&app, Ok(refreshed)));
+    let state = review(&app);
+    assert_eq!(app.status, "");
+    assert_eq!(app.focus, Focus::Diff);
+    assert_eq!(
+        state.rows()[state.selected],
+        Row::File(2),
+        "src/b.rs moved down"
+    );
+    assert_eq!(state.diff_scroll, 1);
+    assert_eq!(state.search, "d");
+}
+
+#[test]
+fn tab_keys_switch_tabs_and_wrap() {
+    let dir = TempDir::new();
+    let mut app = app(&dir);
+    open(&mut app);
+    press(&mut app, KeyCode::Tab);
+    assert_eq!(review(&app).tab, Tab::Unit);
+    press(&mut app, KeyCode::BackTab);
+    press(&mut app, KeyCode::BackTab);
+    assert_eq!(review(&app).tab, Tab::NoOps);
+    press_with(&mut app, KeyCode::Tab, KeyModifiers::SHIFT);
+    assert_eq!(review(&app).tab, Tab::Blackbox);
+    press(&mut app, KeyCode::Char('3'));
+    assert_eq!(review(&app).tab, Tab::Functional);
+    press(&mut app, KeyCode::Char('1'));
+    assert_eq!(review(&app).tab, Tab::Changes);
+    press(&mut app, KeyCode::Char('5'));
+    assert_eq!(review(&app).tab, Tab::NoOps);
+}
+
+#[test]
+fn switching_tabs_resets_the_view() {
+    let dir = TempDir::new();
+    let mut app = app(&dir);
+    open(&mut app);
+    let state = review_mut(&mut app);
+    state.selected = 1;
+    state.diff_scroll = 2;
+    state.diff_hscroll = 8;
+    press(&mut app, KeyCode::Tab);
+    let state = review(&app);
+    assert_eq!(
+        (state.selected, state.diff_scroll, state.diff_hscroll),
+        (0, 0, 0)
+    );
+}
