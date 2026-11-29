@@ -63,7 +63,7 @@ The same coding patterns are used everywhere, so any part of the code reads like
 
 ## After implementing
 
-- All of these must pass:
+- All of these must pass (`mise install` provides the toolchain):
 
   ```sh
   cargo fmt --check
