@@ -29,8 +29,8 @@ fn file_list_shows_checkboxes_and_badges() {
     state_mut(&mut app).toggle_selected();
     let screenshot = draw_app(&app, 100, 12);
     let text = screenshot.text();
-    assert!(text.contains("│  [x] a.rs"), "{text}");
-    assert!(text.contains("│  [ ] ? b.rs"));
+    assert!(text.contains("│    [x] a.rs"), "{text}");
+    assert!(text.contains("│    [ ] ? b.rs"));
     assert!(text.contains("│[ ] logo.png"));
     assert_eq!(screenshot.style_of("? b.rs").fg, Some(Color::Magenta));
     assert!(
@@ -54,7 +54,7 @@ fn files_hang_below_their_folder_with_its_review_state() {
     state_mut(&mut app).toggle_selected();
     let text = draw_app(&app, 100, 12).text();
     assert!(text.contains("│▼ [x] src  2/2 "), "{text}");
-    assert!(text.contains("│  [x] ? b.rs"), "{text}");
+    assert!(text.contains("│    [x] ? b.rs"), "{text}");
 }
 
 #[test]
@@ -156,6 +156,7 @@ fn group_heading_without_a_known_group_has_no_name() {
         row: Row::GroupHeading(5),
         depth: 0,
         name: String::new(),
+        collapsed: false,
     };
     let line = row_line(review_state_ref(&app), &heading, 20);
     assert_eq!(line.to_string(), "▼ [x]   0/0");
@@ -202,11 +203,11 @@ fn group_headings_are_colored_bars_with_a_tree_below_them() {
     let screenshot = draw_app(&app, 100, 12);
     let text = screenshot.text();
     assert!(text.contains("│▼ [ ] Core logic  1/2 "), "{text}");
-    assert!(text.contains("│  ▼ [ ] src  1/2 "), "{text}");
-    assert!(text.contains("│    [x] a.rs"), "{text}");
-    assert!(text.contains("│    [ ] ? b.rs"), "{text}");
+    assert!(text.contains("│    ▼ [ ] src  1/2 "), "{text}");
+    assert!(text.contains("│        [x] a.rs"), "{text}");
+    assert!(text.contains("│        [ ] ? b.rs"), "{text}");
     assert!(text.contains("│▼ [ ] Assets  0/1 "), "{text}");
-    assert!(text.contains("│  [ ] logo.png"), "{text}");
+    assert!(text.contains("│    [ ] logo.png"), "{text}");
     let heading = screenshot.style_of("[ ] Assets");
     assert_eq!(
         (heading.fg, heading.bg),
@@ -218,11 +219,13 @@ fn group_headings_are_colored_bars_with_a_tree_below_them() {
         Some(Color::Blue),
         "whole row"
     );
-    assert_ne!(
-        screenshot.style_of("▼ [ ] src").bg,
-        Some(Color::Blue),
-        "folders are plain"
+    let folder = screenshot.style_of("▼ [ ] src");
+    assert_eq!(
+        (folder.fg, folder.bg),
+        (Some(Color::Reset), Some(Color::Reset)),
+        "folders are plain text"
     );
+    assert!(!folder.add_modifier.contains(Modifier::BOLD));
 }
 
 #[test]
@@ -280,8 +283,25 @@ fn folder_rows_fit_the_width_below_their_indent() {
         },
         depth: 1,
         name: "src/app".to_string(),
+        collapsed: false,
     };
-    let line = row_line(review_state_ref(&app), &folder, 16);
-    assert_eq!(line.to_string(), "  ▼ [x] …pp  0/0");
-    assert_eq!(text_width(&line.to_string()), 16);
+    let line = row_line(review_state_ref(&app), &folder, 18);
+    assert_eq!(line.to_string(), "    ▼ [x] …pp  0/0");
+    assert_eq!(text_width(&line.to_string()), 18);
+}
+
+#[test]
+fn a_merged_folder_points_right_when_a_folder_it_stands_for_is_collapsed() {
+    let dir = TempDir::new();
+    let mut state = review_state_with(|pr| {
+        pr.files[0].path = "src/app/a.rs".to_string();
+        pr.files[1].path = "src/app/b.rs".to_string();
+    });
+    state.collapsed.insert(Row::Folder {
+        group: None,
+        path: "src".to_string(),
+    });
+    let text = draw_app(&app(&dir, Screen::Review(Box::new(state))), 100, 12).text();
+    assert!(text.contains("│▶ [ ] src/app  0/2 "), "{text}");
+    assert!(!text.contains("│    [ ] a.rs"), "the list hides it: {text}");
 }

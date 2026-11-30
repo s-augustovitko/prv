@@ -73,6 +73,13 @@ pub enum Row {
     File(usize),
 }
 
+impl Row {
+    /// Whether the row is a folder of the list without groups, which the No-ops tab also shows.
+    pub fn is_ungrouped_folder(&self) -> bool {
+        matches!(self, Row::Folder { group: None, .. })
+    }
+}
+
 pub struct ReviewState {
     /// Never changes, so the hashes below are computed once.
     pr: PullRequest,

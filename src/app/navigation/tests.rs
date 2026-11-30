@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use super::*;
 
 use ratatui::crossterm::event::{KeyCode, KeyModifiers};
@@ -10,7 +12,7 @@ use crate::app::{Effect, Focus};
 use crate::diff::FileContent;
 use crate::github::PrArg;
 use crate::review::{Row, Tab};
-use crate::test_support::{TempDir, file, file_with_hunks, hunk, pr_ref, pull_request};
+use crate::test_support::{TempDir, file, file_with_hunks, group, hunk, pr_ref, pull_request};
 
 #[test]
 fn selection_follows_the_file_when_rows_change() {
@@ -232,4 +234,29 @@ fn refresh_keeps_the_selected_folder_and_collapsed_folders() {
     let state = review(&app);
     assert_eq!(state.rows()[state.selected], src);
     assert!(state.collapsed.contains(&src));
+}
+
+#[test]
+fn refresh_with_other_groups_keeps_only_folders_collapsed_outside_groups() {
+    let dir = TempDir::new();
+    let mut app = app(&dir);
+    open(&mut app);
+    let src = Row::Folder {
+        group: None,
+        path: "src".to_string(),
+    };
+    let state = review_mut(&mut app);
+    state.groups = Some(vec![group("Old", &["src/a.rs"])]);
+    state.collapsed = HashSet::from([
+        src.clone(),
+        Row::GroupHeading(0),
+        Row::Folder {
+            group: Some(0),
+            path: "src".to_string(),
+        },
+    ]);
+    app.handle_message(loaded(&app, Ok(sample_pr())));
+    let state = review(&app);
+    assert_ne!(state.groups, Some(vec![group("Old", &["src/a.rs"])]));
+    assert_eq!(state.collapsed, HashSet::from([src]));
 }

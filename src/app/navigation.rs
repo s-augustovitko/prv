@@ -5,6 +5,7 @@ use super::Focus;
 /// Keeps what the reviewer was looking at when a PR is refreshed: the tab, the selected file,
 /// the scroll, the search and a running grouping. Removed groups stay removed; groups shown
 /// stay shown, with their and their folders' collapsed state while the groups are the same.
+/// Folders collapsed outside groups stay collapsed.
 pub(super) fn keep_view(old: &ReviewState, new: &mut ReviewState) {
     new.tab = old.tab;
     new.search.clone_from(&old.search);
@@ -14,6 +15,13 @@ pub(super) fn keep_view(old: &ReviewState, new: &mut ReviewState) {
     }
     if new.groups == old.groups {
         new.collapsed.clone_from(&old.collapsed);
+    } else {
+        new.collapsed = old
+            .collapsed
+            .iter()
+            .filter(|row| row.is_ungrouped_folder())
+            .cloned()
+            .collect();
     }
     let selected = match selected_row(old) {
         Some(Row::File(file)) => {

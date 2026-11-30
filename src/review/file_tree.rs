@@ -9,6 +9,8 @@ pub struct TreeRow {
     pub depth: usize,
     /// The group's name, the folder's path below its parent folder, or the file's name.
     pub name: String,
+    /// Whether the files inside this group or folder are hidden.
+    pub collapsed: bool,
 }
 
 impl ReviewState {
@@ -42,6 +44,7 @@ impl ReviewState {
                 row: heading,
                 depth: 0,
                 name: group.name.clone(),
+                collapsed: hidden,
             });
             if !hidden {
                 rows.extend(file_tree(&self.paths(&files), Some(index), 1, collapsed));
@@ -82,14 +85,18 @@ impl ReviewState {
 
     /// Collapses or expands the selected group or folder; does nothing when a file is selected.
     pub fn toggle_collapsed(&mut self) {
-        let Some(row) = self.rows().get(self.selected).cloned() else {
+        let Some(tree_row) = self.tree_rows().into_iter().nth(self.selected) else {
             return;
         };
-        if matches!(row, Row::File(_)) {
+        if matches!(tree_row.row, Row::File(_)) {
             return;
         }
-        if !self.collapsed.remove(&row) {
-            self.collapsed.insert(row);
+        if tree_row.collapsed {
+            for row in collapse_keys(&tree_row) {
+                self.collapsed.remove(&row);
+            }
+        } else {
+            self.collapsed.insert(tree_row.row);
         }
     }
 
@@ -187,14 +194,22 @@ impl Tree<'_> {
             } else {
                 format!("{folder}/{name}")
             };
-            let row = Row::Folder {
-                group: self.group,
-                path: path.clone(),
+            let mut tree_row = TreeRow {
+                row: Row::Folder {
+                    group: self.group,
+                    path: path.clone(),
+                },
+                depth,
+                name,
+                collapsed: false,
             };
-            let hidden = self
-                .collapsed
-                .is_some_and(|collapsed| collapsed.contains(&row));
-            self.rows.push(TreeRow { row, depth, name });
+            tree_row.collapsed = self.collapsed.is_some_and(|collapsed| {
+                collapse_keys(&tree_row)
+                    .iter()
+                    .any(|row| collapsed.contains(row))
+            });
+            let hidden = tree_row.collapsed;
+            self.rows.push(tree_row);
             if !hidden {
                 self.push_folder_contents(&inner, &path, depth + 1);
             }
@@ -205,9 +220,29 @@ impl Tree<'_> {
                 row: Row::File(file),
                 depth,
                 name: name.to_string(),
+                collapsed: false,
             });
         }
     }
+}
+
+/// The rows whose collapsing hides the files of `tree_row`: its own row, and for a merged
+/// folder row every folder it stands for, like `src` and `src/app` for `src/app`. The rows
+/// change their merging when files come and go, and this keeps them collapsed.
+fn collapse_keys(tree_row: &TreeRow) -> Vec<Row> {
+    let Row::Folder { group, path } = &tree_row.row else {
+        return vec![tree_row.row.clone()];
+    };
+    let name = tree_row.name.as_str();
+    let parent = path.strip_suffix(name).unwrap_or_default();
+    name.match_indices('/')
+        .map(|(end, _)| &name[..end])
+        .chain([name])
+        .map(|merged| Row::Folder {
+            group: *group,
+            path: format!("{parent}{merged}"),
+        })
+        .collect()
 }
 
 /// The folder every entry is inside, when the entries are all in that one folder.

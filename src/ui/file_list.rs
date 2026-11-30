@@ -42,12 +42,15 @@ pub(super) fn draw_file_list(
     frame.render_widget(Paragraph::new(lines).block(block), area);
 }
 
+/// One level of the tree, wide enough that a folder's files start past its checkbox.
+const INDENT: &str = "    ";
+
 fn checkbox(reviewed: bool) -> &'static str {
     if reviewed { "[x]" } else { "[ ]" }
 }
 
 fn row_line(state: &ReviewState, tree_row: &TreeRow, width: usize) -> Line<'static> {
-    let indent = "  ".repeat(tree_row.depth);
+    let indent = INDENT.repeat(tree_row.depth);
     match &tree_row.row {
         Row::GroupHeading(_) => Line::from(folder_text(state, tree_row, width))
             .style(Style::new().fg(Color::White).bg(Color::Blue).bold()),
@@ -90,11 +93,7 @@ fn folder_text(state: &ReviewState, tree_row: &TreeRow, width: usize) -> String 
         .iter()
         .filter(|&&file| state.is_reviewed(file, kind))
         .count();
-    let arrow = if state.collapsed.contains(&tree_row.row) {
-        "▶"
-    } else {
-        "▼"
-    };
+    let arrow = if tree_row.collapsed { "▶" } else { "▼" };
     let start = format!("{arrow} {} ", checkbox(reviewed == files.len()));
     let count = format!("  {reviewed}/{}", files.len());
     let room = width.saturating_sub(text_width(&start) + text_width(&count));

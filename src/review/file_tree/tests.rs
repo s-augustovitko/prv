@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use super::*;
 use crate::review::test_helpers::{BINARY, CODE, FORMATTING, FUNCTIONAL, UNIT, state, state_with};
 use crate::test_support::{file_with_hunks, group, hunk};
+use crate::verdict::Verdict;
 
 fn folder(group: Option<usize>, path: &str) -> Row {
     Row::Folder {
@@ -329,4 +330,58 @@ fn reveal_finds_visible_files_and_misses_hidden_ones() {
     let mut state = state();
     assert_eq!(state.reveal(BINARY), Some(2));
     assert_eq!(state.reveal(UNIT), None, "not in this tab");
+}
+
+#[test]
+fn a_collapsed_folder_stays_collapsed_when_it_merges_with_its_only_folder() {
+    let mut state = state_with(|pr| {
+        pr.files.push(file_with_hunks(
+            "src/app/z.rs",
+            vec![hunk("@@ -1 +1 @@", &["+z"])],
+        ));
+    });
+    state.toggle_collapsed();
+    assert_eq!(state.rows(), [folder(None, "src"), Row::File(BINARY)]);
+    state.verdicts[CODE] = vec![Verdict::NoOp, Verdict::NoOp];
+    let rows = state.tree_rows();
+    assert_eq!(
+        rows[0].row,
+        folder(None, "src/app"),
+        "src only holds app now"
+    );
+    assert!(rows[0].collapsed);
+    assert_eq!(rows.len(), 2);
+    state.toggle_collapsed();
+    assert_eq!(state.collapsed, HashSet::new(), "expanding clears both");
+    assert_eq!(state.rows().len(), 3);
+}
+
+#[test]
+fn collapse_keys_are_every_folder_a_merged_row_stands_for() {
+    let tree_row = |row: Row, name: &str| TreeRow {
+        row,
+        depth: 0,
+        name: name.to_string(),
+        collapsed: false,
+    };
+    assert_eq!(
+        collapse_keys(&tree_row(folder(Some(1), "a/b/c"), "b/c")),
+        [folder(Some(1), "a/b"), folder(Some(1), "a/b/c")]
+    );
+    assert_eq!(
+        collapse_keys(&tree_row(folder(None, "src"), "src")),
+        [folder(None, "src")]
+    );
+    assert_eq!(
+        collapse_keys(&tree_row(Row::GroupHeading(2), "Code")),
+        [Row::GroupHeading(2)]
+    );
+}
+
+#[test]
+fn only_folders_outside_groups_are_ungrouped_folders() {
+    assert!(folder(None, "src").is_ungrouped_folder());
+    assert!(!folder(Some(0), "src").is_ungrouped_folder());
+    assert!(!Row::GroupHeading(0).is_ungrouped_folder());
+    assert!(!Row::File(0).is_ungrouped_folder());
 }
