@@ -34,14 +34,15 @@ pub(super) fn draw_diff(
     frame.render_widget(Paragraph::new(lines).block(block), area);
 }
 
-/// The selected file's path, or the selected group's name and file count.
+/// The selected file's path, or the selected group's name or folder's path and file count.
 fn diff_title(state: &ReviewState, files: &[usize]) -> String {
+    let noun = if files.len() == 1 { "file" } else { "files" };
     match state.rows().get(state.selected) {
         Some(Row::File(file)) => format!(" {} ", state.pr().files[*file].path),
         Some(Row::GroupHeading(group)) => {
-            let noun = if files.len() == 1 { "file" } else { "files" };
             format!(" {} · {} {noun} ", group_name(state, *group), files.len())
         }
+        Some(Row::Folder { path, .. }) => format!(" {path} · {} {noun} ", files.len()),
         None => String::new(),
     }
 }

@@ -131,7 +131,7 @@ fn draw_review(frame: &mut Frame, area: Rect, state: &ReviewState, focus: Focus,
         frame,
         areas.list,
         state,
-        &state.rows(),
+        &state.tree_rows(),
         focus == Focus::Files,
     );
     draw_diff(frame, areas.diff, state, focus == Focus::Diff, searching);

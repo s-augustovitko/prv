@@ -12,6 +12,7 @@ fn slash_types_a_search_and_enter_jumps_to_it() {
     let dir = TempDir::new();
     let mut app = app(&dir);
     open(&mut app);
+    review_mut(&mut app).selected = 1;
     press(&mut app, KeyCode::Char('/'));
     assert!(app.searching);
     type_text(&mut app, "+cq");
@@ -58,6 +59,7 @@ fn n_and_shift_n_cycle_through_matches() {
     let dir = TempDir::new();
     let mut app = app(&dir);
     open(&mut app);
+    review_mut(&mut app).selected = 1;
     review_mut(&mut app).search = "@@".to_string();
     press(&mut app, KeyCode::Char('n'));
     assert_eq!(

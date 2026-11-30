@@ -123,12 +123,13 @@ fn wheel_moves_the_list_or_scrolls_the_diff_under_the_mouse() {
     let mut app = app(&dir);
     open(&mut app);
     clickable(&mut app);
+    review_mut(&mut app).selected = 1;
     app.handle_wheel(5, 5, 1);
-    assert_eq!(review(&app).selected, 1);
+    assert_eq!(review(&app).selected, 2);
     app.handle_wheel(30, 5, 1);
     assert_eq!(review(&app).diff_scroll, review(&app).diff_line_count() - 1);
     app.handle_wheel(70, 20, 1);
-    assert_eq!(review(&app).selected, 1, "outside both panels");
+    assert_eq!(review(&app).selected, 2, "outside both panels");
     assert_eq!(app.focus, Focus::Files, "the wheel never moves focus");
 }
 
@@ -154,7 +155,7 @@ fn clicking_the_selected_group_collapses_it() {
     clickable(&mut app);
     let rows = review(&app).rows().len();
     app.handle_click(5, 3);
-    assert_eq!(review(&app).rows().len(), rows - 1);
+    assert_eq!(review(&app).rows().len(), rows - 2, "its folder and file");
     app.handle_click(5, 3);
     assert_eq!(review(&app).rows().len(), rows);
 }

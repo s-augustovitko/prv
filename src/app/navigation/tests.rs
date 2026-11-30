@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use super::*;
 
 use ratatui::crossterm::event::{KeyCode, KeyModifiers};
@@ -10,13 +12,14 @@ use crate::app::{Effect, Focus};
 use crate::diff::FileContent;
 use crate::github::PrArg;
 use crate::review::{Row, Tab};
-use crate::test_support::{TempDir, file, file_with_hunks, hunk, pr_ref, pull_request};
+use crate::test_support::{TempDir, file, file_with_hunks, group, hunk, pr_ref, pull_request};
 
 #[test]
 fn selection_follows_the_file_when_rows_change() {
     let dir = TempDir::new();
     let mut app = app(&dir);
     let jobs = open(&mut app);
+    press(&mut app, KeyCode::Char('j'));
     press(&mut app, KeyCode::Char('j'));
     assert_eq!(review(&app).rows()[review(&app).selected], Row::File(1));
     check(&mut app, &jobs[0], Ok(1.0));
@@ -30,11 +33,12 @@ fn selection_moves_to_the_nearest_row_when_its_file_leaves() {
     let mut app = app(&dir);
     let jobs = open(&mut app);
     press(&mut app, KeyCode::Char('j'));
+    press(&mut app, KeyCode::Char('j'));
     review_mut(&mut app).diff_scroll = 3;
     check(&mut app, &jobs[2], Ok(1.0));
     let state = review(&app);
-    assert_eq!(state.selected, 1);
-    assert_eq!(state.rows()[1], Row::File(2));
+    assert_eq!(state.selected, 2);
+    assert_eq!(state.rows()[2], Row::File(2));
     assert_eq!(state.diff_scroll, 0);
 }
 
@@ -47,11 +51,11 @@ fn file_list_movement_is_clamped_and_resets_the_diff_scroll() {
     press(&mut app, KeyCode::Up);
     assert_eq!(review(&app).diff_scroll, 2, "no move, no reset");
     press(&mut app, KeyCode::PageDown);
-    assert_eq!((review(&app).selected, review(&app).diff_scroll), (2, 0));
+    assert_eq!((review(&app).selected, review(&app).diff_scroll), (3, 0));
     press(&mut app, KeyCode::PageUp);
     assert_eq!(review(&app).selected, 0);
     press(&mut app, KeyCode::End);
-    assert_eq!(review(&app).selected, 2);
+    assert_eq!(review(&app).selected, 3);
     press(&mut app, KeyCode::Home);
     assert_eq!(review(&app).selected, 0);
 }
@@ -99,11 +103,12 @@ fn refresh_resets_the_scroll_when_the_selected_file_is_gone() {
     let mut app = app(&dir);
     open(&mut app);
     press(&mut app, KeyCode::Down);
+    press(&mut app, KeyCode::Down);
     review_mut(&mut app).diff_scroll = 1;
     let mut refreshed = sample_pr();
     refreshed.files.remove(1);
     app.handle_message(loaded(&app, Ok(refreshed)));
-    assert_eq!(review(&app).selected, 1);
+    assert_eq!(review(&app).selected, 2);
     assert_eq!(review(&app).diff_scroll, 0);
 }
 
@@ -141,6 +146,7 @@ fn r_refreshes_the_pr_and_keeps_the_view() {
     open(&mut app);
     press(&mut app, KeyCode::Tab);
     press(&mut app, KeyCode::Char('1'));
+    press(&mut app, KeyCode::Down);
     press(&mut app, KeyCode::Down);
     press(&mut app, KeyCode::Char('l'));
     press(&mut app, KeyCode::Down);
@@ -206,4 +212,51 @@ fn switching_tabs_resets_the_view() {
         (state.selected, state.diff_scroll, state.diff_hscroll),
         (0, 0, 0)
     );
+}
+
+#[test]
+fn refresh_keeps_the_selected_folder_and_collapsed_folders() {
+    let dir = TempDir::new();
+    let mut app = app(&dir);
+    open(&mut app);
+    press(&mut app, KeyCode::Enter);
+    let src = Row::Folder {
+        group: None,
+        path: "src".to_string(),
+    };
+    assert_eq!(review(&app).rows(), [src.clone(), Row::File(2)]);
+    let mut refreshed = sample_pr();
+    refreshed.files.insert(
+        0,
+        file_with_hunks("docs/new.md", vec![hunk("@@ -1 +1 @@", &["+n"])]),
+    );
+    app.handle_message(loaded(&app, Ok(refreshed)));
+    let state = review(&app);
+    assert_eq!(state.rows()[state.selected], src);
+    assert!(state.collapsed.contains(&src));
+}
+
+#[test]
+fn refresh_with_other_groups_keeps_only_folders_collapsed_outside_groups() {
+    let dir = TempDir::new();
+    let mut app = app(&dir);
+    open(&mut app);
+    let src = Row::Folder {
+        group: None,
+        path: "src".to_string(),
+    };
+    let state = review_mut(&mut app);
+    state.groups = Some(vec![group("Old", &["src/a.rs"])]);
+    state.collapsed = HashSet::from([
+        src.clone(),
+        Row::GroupHeading(0),
+        Row::Folder {
+            group: Some(0),
+            path: "src".to_string(),
+        },
+    ]);
+    app.handle_message(loaded(&app, Ok(sample_pr())));
+    let state = review(&app);
+    assert_ne!(state.groups, Some(vec![group("Old", &["src/a.rs"])]));
+    assert_eq!(state.collapsed, HashSet::from([src]));
 }

@@ -5,7 +5,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use crate::layout::text_width;
-use crate::review::{MarkKind, ReviewState, Row, Tab};
+use crate::review::{MarkKind, ReviewState, Row, Tab, TreeRow};
 use crate::verdict::Verdict;
 
 use super::{full_width, highlight_if, panel};
@@ -14,7 +14,7 @@ pub(super) fn draw_file_list(
     frame: &mut Frame,
     area: Rect,
     state: &ReviewState,
-    rows: &[Row],
+    rows: &[TreeRow],
     focused: bool,
 ) {
     let title = if state.groups.is_some() && state.tab != Tab::NoOps {
@@ -28,11 +28,13 @@ pub(super) fn draw_file_list(
     let lines: Vec<Line> = if rows.is_empty() {
         vec![Line::from("No files").dark_gray()]
     } else {
-        (state.list_offset..rows.len())
+        rows.iter()
+            .enumerate()
+            .skip(state.list_offset)
             .take(height)
-            .map(|index| {
+            .map(|(index, tree_row)| {
                 let width = inner.width as usize;
-                let line = full_width(row_line(state, rows, index, width), width);
+                let line = full_width(row_line(state, tree_row, width), width);
                 highlight_if(index == state.selected, focused, line)
             })
             .collect()
@@ -40,49 +42,35 @@ pub(super) fn draw_file_list(
     frame.render_widget(Paragraph::new(lines).block(block), area);
 }
 
+/// One level of the tree, wide enough that a folder's files start past its checkbox.
+const INDENT: &str = "    ";
+
 fn checkbox(reviewed: bool) -> &'static str {
     if reviewed { "[x]" } else { "[ ]" }
 }
 
-fn row_line(state: &ReviewState, rows: &[Row], index: usize, width: usize) -> Line<'static> {
-    let kind = MarkKind::for_tab(state.tab);
-    match rows[index] {
-        Row::GroupHeading(group) => {
-            let files = state.group_files_in_tab(group);
-            let reviewed = files
-                .iter()
-                .filter(|&&file| state.is_reviewed(file, kind))
-                .count();
-            let name = group_name(state, group);
-            let all_reviewed = reviewed == files.len();
-            let arrow = if state.collapsed.contains(&group) {
-                "▶"
-            } else {
-                "▼"
-            };
-            Line::from(format!(
-                "{arrow} {} {name}  {reviewed}/{}",
-                checkbox(all_reviewed),
-                files.len()
-            ))
-            .style(Style::new().fg(Color::White).bg(Color::Blue).bold())
+fn row_line(state: &ReviewState, tree_row: &TreeRow, width: usize) -> Line<'static> {
+    let indent = INDENT.repeat(tree_row.depth);
+    match &tree_row.row {
+        Row::GroupHeading(_) => Line::from(folder_text(state, tree_row, width))
+            .style(Style::new().fg(Color::White).bg(Color::Blue).bold()),
+        Row::Folder { .. } => {
+            let room = width.saturating_sub(indent.len());
+            Line::from(format!("{indent}{}", folder_text(state, tree_row, room)))
         }
         Row::File(file) => {
+            let file = *file;
             let verdicts = state.verdicts.get(file).map_or(&[][..], Vec::as_slice);
             let shown: Vec<&Verdict> = state
                 .hunks_in_tab(file, state.tab)
                 .into_iter()
                 .filter_map(|hunk| verdicts.get(hunk))
                 .collect();
-            let mut spans = Vec::new();
-            if matches!(rows.first(), Some(Row::GroupHeading(_))) {
-                let last_in_group = !matches!(rows.get(index + 1), Some(Row::File(_)));
-                spans.push(Span::raw(if last_in_group { " └ " } else { " ├ " }).blue());
-            }
-            spans.push(Span::raw(format!(
-                "{} ",
+            let kind = MarkKind::for_tab(state.tab);
+            let mut spans = vec![Span::raw(format!(
+                "{indent}{} ",
                 checkbox(state.is_reviewed(file, kind))
-            )));
+            ))];
             if shown.iter().any(|v| **v == Verdict::NoOpWithWarning) {
                 spans.push(Span::raw("⚠ ").yellow());
             }
@@ -90,10 +78,26 @@ fn row_line(state: &ReviewState, rows: &[Row], index: usize, width: usize) -> Li
                 spans.push(Span::raw("? ").magenta());
             }
             let room = width.saturating_sub(spans.iter().map(Span::width).sum());
-            spans.push(Span::raw(cut_left(&state.pr().files[file].path, room)));
+            spans.push(Span::raw(cut_left(&tree_row.name, room)));
             Line::from(spans)
         }
     }
+}
+
+/// A group or folder row: its arrow, checkbox, name and how many of its files are reviewed. The
+/// name is cut so the row fits in `width` columns with its count.
+fn folder_text(state: &ReviewState, tree_row: &TreeRow, width: usize) -> String {
+    let kind = MarkKind::for_tab(state.tab);
+    let files = state.row_files(&tree_row.row);
+    let reviewed = files
+        .iter()
+        .filter(|&&file| state.is_reviewed(file, kind))
+        .count();
+    let arrow = if tree_row.collapsed { "▶" } else { "▼" };
+    let start = format!("{arrow} {} ", checkbox(reviewed == files.len()));
+    let count = format!("  {reviewed}/{}", files.len());
+    let room = width.saturating_sub(text_width(&start) + text_width(&count));
+    format!("{start}{}{count}", cut_left(&tree_row.name, room))
 }
 
 /// `text` cut from the left with a leading "…" so that it fits in `width` columns.

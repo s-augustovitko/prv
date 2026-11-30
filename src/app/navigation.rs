@@ -4,15 +4,24 @@ use super::Focus;
 
 /// Keeps what the reviewer was looking at when a PR is refreshed: the tab, the selected file,
 /// the scroll, the search and a running grouping. Removed groups stay removed; groups shown
-/// stay shown, with their collapsed state while the groups are the same.
+/// stay shown, with their and their folders' collapsed state while the groups are the same.
+/// Folders collapsed outside groups stay collapsed.
 pub(super) fn keep_view(old: &ReviewState, new: &mut ReviewState) {
     new.tab = old.tab;
     new.search.clone_from(&old.search);
     new.grouping_running = old.grouping_running;
     if old.groups.is_none() {
         new.groups = None;
-    } else if new.groups == old.groups {
+    }
+    if new.groups == old.groups {
         new.collapsed.clone_from(&old.collapsed);
+    } else {
+        new.collapsed = old
+            .collapsed
+            .iter()
+            .filter(|row| row.is_ungrouped_folder())
+            .cloned()
+            .collect();
     }
     let selected = match selected_row(old) {
         Some(Row::File(file)) => {
@@ -29,7 +38,7 @@ pub(super) fn keep_view(old: &ReviewState, new: &mut ReviewState) {
     new.list_offset = old.list_offset;
     new.diff_scroll = old.diff_scroll;
     new.diff_hscroll = old.diff_hscroll;
-    keep_selection(new, selected);
+    keep_selection(new, selected.as_ref());
 }
 
 #[derive(Copy, Clone)]
@@ -67,17 +76,17 @@ pub(super) fn select_row(state: &mut ReviewState, index: usize) {
 }
 
 pub(super) fn selected_row(state: &ReviewState) -> Option<Row> {
-    state.rows().get(state.selected).copied()
+    state.rows().get(state.selected).cloned()
 }
 
 /// Selects `before` again after the rows changed, or the nearest row when it is gone; the diff
 /// scroll resets only when another file ends up selected.
-pub(super) fn keep_selection(state: &mut ReviewState, before: Option<Row>) {
+pub(super) fn keep_selection(state: &mut ReviewState, before: Option<&Row>) {
     let rows = state.rows();
     state.selected = before
-        .and_then(|row| rows.iter().position(|&r| r == row))
+        .and_then(|row| rows.iter().position(|other| other == row))
         .unwrap_or_else(|| state.selected.min(rows.len().saturating_sub(1)));
-    if rows.get(state.selected).copied() != before {
+    if rows.get(state.selected) != before {
         state.diff_scroll = 0;
         state.diff_hscroll = 0;
     }

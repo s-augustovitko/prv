@@ -1,6 +1,6 @@
 # prv
 
-A terminal app for reviewing GitHub PRs, or the uncommitted changes in your own repository. It sorts the changes into tabs: real changes, unit tests, functional tests, blackbox tests, and no-op changes (formatting, comments, renames). It also remembers which files you've reviewed.
+A terminal app for reviewing GitHub PRs, or the uncommitted changes in your own repository. It sorts the changes into tabs: real changes, unit tests, functional tests, blackbox tests, and no-op changes (formatting, comments, renames). It shows the files as a folder tree and remembers which files you've reviewed.
 
 No-op detection uses Ollama's [Clef](https://ollama.com/library/clef) decision model, running either locally or on Ollama Cloud.
 
@@ -67,10 +67,10 @@ Press `?` inside the app to see every key. The main ones:
 | `j` / `k`, arrow keys | move or scroll |
 | `h` / `l` | focus the file list or the diff |
 | `<` / `>` | scroll the diff sideways |
-| `space` | mark a file (or group) as reviewed |
+| `space` | mark a file (or folder, or group) as reviewed |
 | `g` | group files with AI, or ungroup |
 | `G` | ask the AI to group files again, replacing the saved groups |
-| `Enter` | collapse or expand the selected group |
+| `Enter` | collapse or expand the selected folder or group |
 | `u` | jump to the next unreviewed file |
 | `/` | search the diff (in the PR list: filter PRs) |
 | `n` / `N` | next / previous search match |
@@ -78,7 +78,7 @@ Press `?` inside the app to see every key. The main ones:
 | `R` | check unchecked hunks again (after an Ollama error) |
 | `o` | open the PR in the browser (not for local changes) |
 | `Esc` | clear the search, or go back to the PR list (also from an error, or while a PR loads) |
-| click | switch tab, select a file, focus a panel; click a selected group to collapse or expand it |
+| click | switch tab, select a file, focus a panel; click a selected folder or group to collapse or expand it |
 | mouse wheel | move in the file list, scroll the diff |
 | `c` | switch between local and cloud |
 | `q` | quit |

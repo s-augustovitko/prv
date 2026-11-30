@@ -77,8 +77,11 @@ pub(super) fn review_state_with(change: impl FnOnce(&mut PullRequest)) -> Review
     ReviewState::new(pr, verdicts, Marks::new())
 }
 
+/// The sample review with `src/a.rs` selected, below its `src` folder.
 pub(super) fn reviewing(dir: &TempDir) -> App {
-    app(dir, Screen::Review(Box::new(review_state())))
+    let mut state = review_state();
+    state.selected = 1;
+    app(dir, Screen::Review(Box::new(state)))
 }
 
 pub(super) fn state_mut(app: &mut App) -> &mut ReviewState {
@@ -95,12 +98,15 @@ pub(super) fn review_state_ref(app: &App) -> &ReviewState {
     }
 }
 
+/// The sample review in two groups, with the first group selected.
 pub(super) fn grouped(dir: &TempDir) -> App {
     let mut app = reviewing(dir);
-    state_mut(&mut app).groups = Some(vec![
+    let state = state_mut(&mut app);
+    state.groups = Some(vec![
         group("Core logic", &["src/a.rs", "src/b.rs"]),
         group("Assets", &["logo.png"]),
     ]);
+    state.selected = 0;
     app
 }
 

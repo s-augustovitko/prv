@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 use crate::app::test_helpers::{
-    app, grouped, groups_reply, loaded, open, press, press_with, review, sample_pr,
+    app, grouped, groups_reply, loaded, open, press, press_with, review, review_mut, sample_pr,
 };
 use crate::app::{Effect, Focus, Loading, Screen};
 use crate::github::PrArg;
@@ -202,10 +202,11 @@ fn u_jumps_to_the_next_unreviewed_file() {
     let dir = TempDir::new();
     let mut app = app(&dir);
     open(&mut app);
+    review_mut(&mut app).selected = 1;
     app.focus = Focus::Diff;
     press(&mut app, KeyCode::Char(' '));
     press(&mut app, KeyCode::Char('u'));
-    assert_eq!(review(&app).selected, 1);
+    assert_eq!(review(&app).selected, 2);
     assert_eq!(app.focus, Focus::Files);
     press(&mut app, KeyCode::Char(' '));
     press(&mut app, KeyCode::Char('u'));

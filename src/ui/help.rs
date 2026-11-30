@@ -40,10 +40,10 @@ fn help_entries(app: &App) -> Vec<(&'static str, &'static str)> {
                     },
                 ),
                 ("< / >", "scroll diff left / right"),
-                ("space", "mark file or group reviewed / unreviewed"),
+                ("space", "mark file, folder or group reviewed / unreviewed"),
                 ("g", "group files with AI / ungroup"),
                 ("G", "ask the AI to group files again"),
-                ("Enter", "collapse / expand group"),
+                ("Enter", "collapse / expand folder or group"),
                 ("u", "next unreviewed file"),
                 ("/", "search the diff"),
                 ("n / N", "next / previous match"),
@@ -52,7 +52,7 @@ fn help_entries(app: &App) -> Vec<(&'static str, &'static str)> {
                 ("Esc", "clear the search, or back to the PR list"),
                 ("c", "switch local / cloud"),
                 ("R", "check unchecked hunks again"),
-                ("click", "tab, row or panel; again: fold group"),
+                ("click", "tab, row or panel; again: fold folder or group"),
                 ("wheel", "move in the list, scroll the diff"),
             ]
         }

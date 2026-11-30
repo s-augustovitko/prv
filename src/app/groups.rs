@@ -1,5 +1,5 @@
 use crate::grouping::{Group, groups_match_files, normalize_groups};
-use crate::review::{ReviewState, Tab};
+use crate::review::{ReviewState, Row, Tab};
 use crate::store::{SavedGroups, Store};
 
 use super::App;
@@ -28,7 +28,7 @@ impl App {
             // Ungrouping cancels a running regrouping: its answer is dropped.
             state.grouping_running = false;
             self.group_request += 1;
-            keep_selection(state, selected);
+            keep_selection(state, selected.as_ref());
             return Vec::new();
         }
         if state.grouping_running {
@@ -139,9 +139,10 @@ fn normalized(groups: Vec<Group>, state: &ReviewState) -> Vec<Group> {
     normalize_groups(groups, &paths)
 }
 
+/// Shows `groups` fully expanded; folders collapsed outside groups stay collapsed.
 fn show_groups(state: &mut ReviewState, groups: Vec<Group>) {
     state.groups = Some(groups);
-    state.collapsed.clear();
+    state.collapsed.retain(Row::is_ungrouped_folder);
     state.selected = 0;
     state.diff_scroll = 0;
     state.diff_hscroll = 0;
