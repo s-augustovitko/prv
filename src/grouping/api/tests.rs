@@ -1,6 +1,6 @@
 use super::*;
 use crate::grouping::test_helpers::files;
-use crate::grouping::{GroupingProvider, request_groups};
+use crate::grouping::{GroupingProvider, PromptLimits, grouping_prompt, request_groups};
 use crate::test_support::{FakeRunner, group, http_response, serve, serve_once};
 
 fn api(url: &str, api_key: &str) -> GroupingProvider {
@@ -25,7 +25,12 @@ fn api_posts_the_prompt_and_schema_with_the_key() {
     let content = r#"{"groups":[{"name":"Auth","files":["a.rs"]}]}"#;
     let (url, request) = serve_once(http_response("200 OK", &chat_reply(content)));
     let files = files(&[("a.rs", "+a")]);
-    let groups = request_groups(&api(&url, "secret"), &FakeRunner::new(Vec::new()), &files);
+    let groups = request_groups(
+        &api(&url, "secret"),
+        &FakeRunner::new(Vec::new()),
+        &files,
+        PromptLimits::default(),
+    );
     assert_eq!(groups, Ok(vec![group("Auth", &["a.rs"])]));
     let request = request.recv().unwrap();
     assert!(request.starts_with("POST /chat/completions "), "{request}");
@@ -35,7 +40,10 @@ fn api_posts_the_prompt_and_schema_with_the_key() {
     );
     let body = request_body(&request);
     assert_eq!(body["model"], "gpt-test");
-    assert_eq!(body["messages"][0]["content"], grouping_prompt(&files));
+    assert_eq!(
+        body["messages"][0]["content"],
+        grouping_prompt(&files, PromptLimits::default()).unwrap()
+    );
     assert_eq!(
         body["response_format"]["json_schema"]["schema"]["required"][0],
         "groups"
@@ -46,7 +54,12 @@ fn api_posts_the_prompt_and_schema_with_the_key() {
 fn api_without_a_key_sends_no_authorization() {
     let content = r#"{"groups":[]}"#;
     let (url, request) = serve_once(http_response("200 OK", &chat_reply(content)));
-    let groups = request_groups(&api(&url, ""), &FakeRunner::new(Vec::new()), &[]);
+    let groups = request_groups(
+        &api(&url, ""),
+        &FakeRunner::new(Vec::new()),
+        &[],
+        PromptLimits::default(),
+    );
     assert_eq!(groups, Ok(Vec::new()));
     assert!(
         !request
@@ -121,7 +134,12 @@ fn api_errors_have_readable_messages() {
 #[test]
 fn api_reports_http_errors_end_to_end() {
     let (url, _request) = serve_once(http_response("401 Unauthorized", ""));
-    let groups = request_groups(&api(&url, "bad"), &FakeRunner::new(Vec::new()), &[]);
+    let groups = request_groups(
+        &api(&url, "bad"),
+        &FakeRunner::new(Vec::new()),
+        &[],
+        PromptLimits::default(),
+    );
     assert_eq!(
         groups,
         Err("grouping API: invalid or missing GROUPING_API_KEY".to_string())
@@ -132,7 +150,13 @@ fn api_reports_http_errors_end_to_end() {
 fn api_reports_an_unreachable_server() {
     // Nothing can listen on port 0, so connecting fails at once.
     let url = "http://127.0.0.1:0";
-    let error = request_groups(&api(url, ""), &FakeRunner::new(Vec::new()), &[]).unwrap_err();
+    let error = request_groups(
+        &api(url, ""),
+        &FakeRunner::new(Vec::new()),
+        &[],
+        PromptLimits::default(),
+    )
+    .unwrap_err();
     assert!(
         error.starts_with(&format!("grouping API unreachable at {url}: ")),
         "{error}"
@@ -144,7 +168,13 @@ fn api_reports_a_cut_off_response() {
     let (url, _request) = serve_once(
         "HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\n{".to_string(),
     );
-    let error = request_groups(&api(&url, ""), &FakeRunner::new(Vec::new()), &[]).unwrap_err();
+    let error = request_groups(
+        &api(&url, ""),
+        &FakeRunner::new(Vec::new()),
+        &[],
+        PromptLimits::default(),
+    )
+    .unwrap_err();
     assert!(
         error.starts_with("grouping API sent an incomplete response"),
         "{error}"
@@ -161,7 +191,12 @@ fn a_rejected_schema_is_retried_without_it() {
         ),
         http_response("200 OK", &chat_reply(content)),
     ]);
-    let groups = request_groups(&api(&url, ""), &FakeRunner::new(Vec::new()), &[]);
+    let groups = request_groups(
+        &api(&url, ""),
+        &FakeRunner::new(Vec::new()),
+        &[],
+        PromptLimits::default(),
+    );
     assert_eq!(groups, Ok(vec![group("A", &["a.rs"])]));
     assert!(request_body(&requests.recv().unwrap())["response_format"].is_object());
     assert!(request_body(&requests.recv().unwrap())["response_format"].is_null());
@@ -171,7 +206,12 @@ fn a_rejected_schema_is_retried_without_it() {
 fn a_second_rejection_is_reported() {
     let rejected = http_response("400 Bad Request", r#"{"error":"bad model"}"#);
     let (url, _requests) = serve(vec![rejected.clone(), rejected]);
-    let groups = request_groups(&api(&url, ""), &FakeRunner::new(Vec::new()), &[]);
+    let groups = request_groups(
+        &api(&url, ""),
+        &FakeRunner::new(Vec::new()),
+        &[],
+        PromptLimits::default(),
+    );
     assert_eq!(groups, Err("grouping API error 400: bad model".to_string()));
 }
 

@@ -42,6 +42,7 @@ fn help_entries(app: &App) -> Vec<(&'static str, &'static str)> {
                 ("< / >", "scroll diff left / right"),
                 ("space", "mark file or group reviewed / unreviewed"),
                 ("g", "group files with AI / ungroup"),
+                ("G", "ask the AI to group files again"),
                 ("Enter", "collapse / expand group"),
                 ("u", "next unreviewed file"),
                 ("/", "search the diff"),

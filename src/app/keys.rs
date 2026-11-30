@@ -125,6 +125,7 @@ impl App {
             KeyCode::Esc if !state.search.is_empty() => state.search.clear(),
             KeyCode::Esc => return self.back_to_list(),
             KeyCode::Char('g') => return self.toggle_grouping(),
+            KeyCode::Char('G') => return self.regroup(),
             KeyCode::Char('c') => return self.switch_provider(),
             KeyCode::Char('R') => return self.retry_unchecked(),
             _ => {}

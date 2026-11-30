@@ -102,12 +102,12 @@ fn open_pr_sends_the_loaded_pr() {
 fn group_sends_the_groups() {
     let setup = Setup::new(vec![Err("claude missing")]);
     assert!(setup.execute_all(vec![Effect::Group {
+        request: 7,
         pr_key: "o/r#1".to_string(),
-        content_hash: "hash".to_string(),
         files: Vec::new(),
     }]));
     assert!(
-        matches!(setup.message(), WorkerMessage::Grouped { result: Err(e), .. } if e == "claude missing")
+        matches!(setup.message(), WorkerMessage::Grouped { request: 7, result: Err(e), .. } if e == "claude missing")
     );
 }
 

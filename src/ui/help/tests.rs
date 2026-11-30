@@ -94,7 +94,7 @@ fn help_uses_two_columns_on_a_short_wide_terminal() {
         .find(|line| line.contains("next / previous / go to tab"))
         .unwrap();
     assert!(
-        row.contains("next / previous match"),
+        row.contains("search the diff"),
         "two entries share a row: {row}"
     );
     let narrow = draw_app(&app, 60, 16).text();

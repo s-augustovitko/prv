@@ -5,24 +5,23 @@ use serde_json::{Value, json};
 
 use crate::clef::first_line;
 
-use super::{GROUPS_SCHEMA, Group, grouping_prompt};
+use super::{GROUPS_SCHEMA, Group};
 
 const NO_GROUPS_FROM_API: &str = "the grouping AI returned no groups";
 /// How long the grouping API may take to answer.
 const API_TIMEOUT: Duration = Duration::from_secs(180);
 
-/// Asks an OpenAI-compatible chat completions API to group `files`.
+/// Asks an OpenAI-compatible chat completions API to group files with `prompt`.
 pub(super) fn groups_from_api(
     url: &str,
     api_key: &str,
     model: &str,
-    files: &[(String, String)],
+    prompt: &str,
 ) -> Result<Vec<Group>, String> {
-    let prompt = grouping_prompt(files);
-    let (mut status, mut body) = post(url, api_key, &chat_request(model, &prompt, true))?;
+    let (mut status, mut body) = post(url, api_key, &chat_request(model, prompt, true))?;
     // Some servers reject the JSON schema instead of ignoring it; the prompt asks for JSON too.
     if status == 400 {
-        (status, body) = post(url, api_key, &chat_request(model, &prompt, false))?;
+        (status, body) = post(url, api_key, &chat_request(model, prompt, false))?;
     }
     groups_from_chat_reply(status, &body)
 }

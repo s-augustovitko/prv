@@ -55,6 +55,10 @@ pub struct App {
     cloud_slots: Arc<CheckSlots>,
     /// The latest PR load asked for; replies to older ones are dropped.
     pr_request: u64,
+    /// The latest grouping asked for; older answers for the same PR are dropped.
+    group_request: u64,
+    /// The PR the latest grouping was asked for.
+    group_request_pr_key: String,
     /// The terminal area, to map clicks and keep the selection on screen.
     size: Rect,
     config: Config,
@@ -75,6 +79,8 @@ impl App {
             local_slots: Arc::new(CheckSlots::default()),
             cloud_slots: Arc::new(CheckSlots::default()),
             pr_request: 0,
+            group_request: 0,
+            group_request_pr_key: String::new(),
             size: Rect::default(),
             cache: store.load_cache(),
             config,
@@ -194,10 +200,9 @@ impl App {
             }
             WorkerMessage::HunkChecked { job, result } => self.apply_check(&job, result),
             WorkerMessage::Grouped {
-                pr_key,
-                content_hash,
-                result,
-            } => self.apply_groups(&pr_key, &content_hash, result),
+                request, pr_key, ..
+            } if request != self.group_request && pr_key == self.group_request_pr_key => {}
+            WorkerMessage::Grouped { pr_key, result, .. } => self.apply_groups(&pr_key, result),
             WorkerMessage::BrowserOpened(Err(e)) => self.status = e,
             WorkerMessage::BrowserOpened(Ok(())) => {}
         }

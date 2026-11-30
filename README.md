@@ -38,6 +38,11 @@ Edit `~/.config/prv/.env`:
 - `GROUPING_URL`: for `openai`, the API address up to its version, like `https://api.openai.com/v1` or `http://localhost:11434/v1`
 - `GROUPING_MODEL`: for `openai`, the model to ask, like `gpt-4o-mini` or `llama3.1`
 - `GROUPING_API_KEY`: for `openai`, sent as `Authorization: Bearer`; leave it empty for a local server
+- `MAX_UNTRACKED_LISTED`: for `prv .`, how many untracked files are listed at most, 1000 by default
+- `MAX_UNTRACKED_FILES`: for `prv .`, how many of the listed untracked files are read at most, 300 by default
+- `MAX_UNTRACKED_TOTAL_BYTES`: for `prv .`, how many bytes of untracked files are read at most, 10485760 (10 MiB) by default
+- `GROUPING_MAX_FILES`: how many files are sent to the grouping AI at most, 300 by default; the rest go to "Ungrouped"
+- `GROUPING_MAX_CHARS`: how many characters of the files' changes are sent to the grouping AI at most, 200000 by default (fits a 128k token model)
 
 The `openai` provider asks for the groups' JSON schema, and asks again without it if the server rejects it; the answer is then read from the model's text. A local model needs a context window large enough for the prompt (with Ollama, raise `OLLAMA_CONTEXT_LENGTH` for big PRs).
 
@@ -52,7 +57,7 @@ prv <number>        # open a PR in the current repo
 prv .               # review the uncommitted changes of the repo you are in
 ```
 
-`prv .` shows everything not committed yet, staged or not (`git diff HEAD`), plus the untracked files when there are any. Untracked files are treated like any change: their contents are checked by Clef (on Ollama Cloud in cloud mode) and sent to the grouping AI, so keep secrets out of them or in `.gitignore`. To keep a missing `.gitignore` from flooding prv, at most 1000 untracked files are listed and at most 200 of them (10 MiB in all) are read; binary files, unreadable files and files over 1 MiB are listed without their content, and a status message says when files were left out. At most 300 files (200,000 characters in all) are sent to the grouping AI; the rest go to "Ungrouped". In a repository without commits, every file shows as added. `r` reads the changes again, so you can review while you edit; marks are kept per repository and stay as long as a file's changes do.
+`prv .` shows everything not committed yet, staged or not (`git diff HEAD`), plus the untracked files when there are any. Untracked files are treated like any change: their contents are checked by Clef (on Ollama Cloud in cloud mode) and sent to the grouping AI, so keep secrets out of them or in `.gitignore`. To keep a missing `.gitignore` from flooding prv, how many untracked files are read is limited (`MAX_UNTRACKED_*` above).
 
 Press `?` inside the app to see every key. The main ones:
 
@@ -64,6 +69,7 @@ Press `?` inside the app to see every key. The main ones:
 | `<` / `>` | scroll the diff sideways |
 | `space` | mark a file (or group) as reviewed |
 | `g` | group files with AI, or ungroup |
+| `G` | ask the AI to group files again, replacing the saved groups |
 | `Enter` | collapse or expand the selected group |
 | `u` | jump to the next unreviewed file |
 | `/` | search the diff (in the PR list: filter PRs) |

@@ -188,12 +188,13 @@ fn execute(
             );
         }
         Effect::OpenPr { arg, request } => {
+            let limits = config.untracked_limits;
             spawn_task(
                 tx.clone(),
                 move || WorkerMessage::PrLoaded {
                     request,
                     result: match arg {
-                        PrArg::Local => fetch_local_changes(runner.as_ref()),
+                        PrArg::Local => fetch_local_changes(runner.as_ref(), limits),
                         _ => fetch_pull_request(runner.as_ref(), &arg),
                     },
                 },
@@ -215,24 +216,24 @@ fn execute(
             spawn_clef_checks(&check, jobs, &app.generation, slots, tx);
         }
         Effect::Group {
+            request,
             pr_key,
-            content_hash,
             files,
         } => {
             spawn_task(
                 tx.clone(),
                 {
-                    let (pr_key, content_hash) = (pr_key.clone(), content_hash.clone());
-                    let grouping = config.grouping.clone();
+                    let pr_key = pr_key.clone();
+                    let (grouping, limits) = (config.grouping.clone(), config.prompt_limits);
                     move || WorkerMessage::Grouped {
+                        request,
                         pr_key,
-                        content_hash,
-                        result: request_groups(&grouping, runner.as_ref(), &files),
+                        result: request_groups(&grouping, runner.as_ref(), &files, limits),
                     }
                 },
                 WorkerMessage::Grouped {
+                    request,
                     pr_key,
-                    content_hash,
                     result: Err(TASK_CRASHED.into()),
                 },
             );

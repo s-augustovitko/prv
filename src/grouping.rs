@@ -13,12 +13,27 @@ use api::groups_from_api;
 
 const UNGROUPED: &str = "Ungrouped";
 const MAX_CHARS_PER_FILE: usize = 4000;
-/// Files and characters sent to the AI at most, so the prompt fits a 128k token model; the
-/// files left out end up in "Ungrouped".
-const MAX_FILES_PER_PROMPT: usize = 300;
-const MAX_PROMPT_CHARS: usize = 200_000;
 const UNNAMED_GROUP: &str = "Unnamed group";
+const NO_PATH_FITS: &str = "GROUPING_MAX_CHARS is too small for any file's path";
 const GROUPS_SCHEMA: &str = r#"{"type":"object","properties":{"groups":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"files":{"type":"array","items":{"type":"string"}}},"required":["name","files"]}}},"required":["groups"]}"#;
+
+/// Files and characters sent to the AI at most, so the prompt fits the model; the files left
+/// out end up in "Ungrouped".
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct PromptLimits {
+    pub files: usize,
+    pub chars: usize,
+}
+
+/// Fits a 128k token model.
+impl Default for PromptLimits {
+    fn default() -> PromptLimits {
+        PromptLimits {
+            files: 300,
+            chars: 200_000,
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Group {
@@ -60,51 +75,62 @@ impl std::fmt::Debug for GroupingProvider {
     }
 }
 
-fn grouping_prompt(files: &[(String, String)]) -> String {
+/// The prompt for `files`, or an error when files are given but not even one path fits.
+fn grouping_prompt(files: &[(String, String)], limits: PromptLimits) -> Result<String, String> {
     let mut prompt = String::from(
         "Group these changed files by the feature or change they belong to. \
          Put every file in exactly one group, use the exact paths given, and give each group a short name. \
          Reply with only a JSON object like {\"groups\": [{\"name\": \"...\", \"files\": [\"...\"]}]}.\n",
     );
-    let mut chars_left = MAX_PROMPT_CHARS;
-    for (path, text) in files.iter().take(MAX_FILES_PER_PROMPT) {
-        let excerpt: String = text.chars().take(MAX_CHARS_PER_FILE).collect();
-        let entry = format!("\n=== {path} ===\n{excerpt}\n");
-        let entry_chars = entry.chars().count();
-        if entry_chars > chars_left {
-            break;
+    let files = &files[..files.len().min(limits.files)];
+    let mut chars_left = limits.chars;
+    let mut files_sent = 0;
+    for (index, (path, text)) in files.iter().enumerate() {
+        // An equal share of what is left, so every file fits; a short file leaves the rest of
+        // its share to the files after it. Files whose path no longer fits are left out.
+        let share = chars_left / (files.len() - index);
+        let header = format!("\n=== {path} ===\n");
+        let header_chars = header.chars().count() + 1;
+        if header_chars > chars_left {
+            continue;
         }
-        chars_left -= entry_chars;
+        let excerpt_chars = share.saturating_sub(header_chars).min(MAX_CHARS_PER_FILE);
+        let excerpt: String = text.chars().take(excerpt_chars).collect();
+        let entry = format!("{header}{excerpt}\n");
+        chars_left = chars_left.saturating_sub(entry.chars().count());
         prompt.push_str(&entry);
+        files_sent += 1;
+    }
+    if files_sent == 0 && !files.is_empty() {
+        return Err(NO_PATH_FITS.to_string());
     }
     // Repeated at the end: a model with a short context may drop the start of a long prompt.
     prompt.push_str(
         "\nNow reply with only the JSON object: every file above in exactly one group, \
          using its exact path.\n",
     );
-    prompt
+    Ok(prompt)
 }
 
-/// Asks `provider` to group `files`, given as `(path, real hunk texts)`.
+/// Asks `provider` to group `files`, given as `(path, real hunk texts)`, within `limits`.
 pub fn request_groups(
     provider: &GroupingProvider,
     runner: &dyn CommandRunner,
     files: &[(String, String)],
+    limits: PromptLimits,
 ) -> Result<Vec<Group>, String> {
+    let prompt = grouping_prompt(files, limits)?;
     match provider {
-        GroupingProvider::Claude => groups_from_claude(runner, files),
+        GroupingProvider::Claude => groups_from_claude(runner, &prompt),
         GroupingProvider::OpenAi {
             url,
             api_key,
             model,
-        } => groups_from_api(url, api_key, model, files),
+        } => groups_from_api(url, api_key, model, &prompt),
     }
 }
 
-fn groups_from_claude(
-    runner: &dyn CommandRunner,
-    files: &[(String, String)],
-) -> Result<Vec<Group>, String> {
+fn groups_from_claude(runner: &dyn CommandRunner, prompt: &str) -> Result<Vec<Group>, String> {
     // Only the user's own settings and no MCP servers: prv usually runs inside the PR's repo,
     // whose `.claude/settings.json` hooks or `.mcp.json` servers would run the PR author's code.
     let args = [
@@ -120,7 +146,7 @@ fn groups_from_claude(
         "--json-schema",
         GROUPS_SCHEMA,
     ];
-    let stdout = runner.run("claude", &args, Some(&grouping_prompt(files)))?;
+    let stdout = runner.run("claude", &args, Some(prompt))?;
     let no_groups = || "claude returned no groups".to_string();
     let reply: Value = serde_json::from_str(&stdout).map_err(|_| no_groups())?;
     if reply["is_error"].as_bool() == Some(true) {

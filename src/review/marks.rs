@@ -73,18 +73,6 @@ pub(super) fn file_hash(file: &FileDiff) -> String {
     sha256_hex(&parts)
 }
 
-pub(super) fn hash_files(files: &[FileDiff]) -> String {
-    let mut parts: Vec<String> = Vec::new();
-    for file in files {
-        parts.push(file.path.clone());
-        parts.extend(file.old_path.clone());
-        parts.extend(content_tag(&file.content).map(str::to_string));
-        parts.extend(file.content_id.clone());
-        parts.extend(file_hunks(file).iter().map(Hunk::text));
-    }
-    sha256_hex(&parts.iter().map(String::as_str).collect::<Vec<&str>>())
-}
-
 /// Marks a file without hunks, so its hashes differ by what kind of file it is.
 /// Binary and too large files share a tag: GitHub's files API reports both without a patch, so
 /// a file keeps its mark whichever source loaded it.

@@ -117,27 +117,6 @@ fn tab_counts_reviewed_and_total_files() {
 }
 
 #[test]
-fn content_hash_changes_with_any_file_or_hunk() {
-    let mut state = state();
-    let before = state.content_hash().to_string();
-    state.verdicts[CODE][0] = Verdict::NoOp;
-    assert_eq!(state.content_hash(), before, "verdicts are not content");
-    let changed = [
-        state_with(|pr| {
-            pr.files[UNIT].content = FileContent::Hunks(vec![hunk("@@ -1 +1 @@", &["+u"])]);
-        }),
-        state_with(|pr| pr.files[UNIT].path = "src/b_test.go".to_string()),
-        state_with(|pr| pr.files[BINARY].content = FileContent::NoTextChanges),
-        state_with(|pr| {
-            pr.files[UNIT].content = FileContent::Hunks(vec![hunk("@@ -2 +2 @@", &["+t"])]);
-        }),
-    ];
-    for other in changed {
-        assert_ne!(other.content_hash(), before);
-    }
-}
-
-#[test]
 fn a_mark_goes_stale_when_a_binary_or_renamed_file_changes() {
     let mut state = state();
     state.selected = 1;
@@ -149,7 +128,6 @@ fn a_mark_goes_stale_when_a_binary_or_renamed_file_changes() {
     for mut other in changed {
         other.marks.clone_from(&state.marks);
         assert!(!other.is_reviewed(BINARY, MarkKind::Real));
-        assert_ne!(other.content_hash(), state.content_hash());
     }
 }
 

@@ -67,8 +67,8 @@ pub(super) fn listing(prs: Vec<PrSummary>) -> PrListing {
 /// The AI's answer to a grouping asked for the open PR.
 pub(super) fn grouped(app: &App, result: Result<Vec<Group>, String>) -> WorkerMessage {
     WorkerMessage::Grouped {
+        request: app.group_request,
         pr_key: pr_ref().key(),
-        content_hash: review(app).content_hash().to_string(),
         result,
     }
 }

@@ -23,6 +23,15 @@ fn root_of(dir: &TempDir) -> String {
     dir.path().to_str().unwrap().to_string()
 }
 
+/// Limits small enough to reach in a test.
+fn small_limits() -> UntrackedLimits {
+    UntrackedLimits {
+        listed: 3,
+        read_files: 2,
+        read_bytes: 2 * MAX_UNTRACKED_FILE_BYTES,
+    }
+}
+
 fn file_named<'a>(changes: &'a PullRequest, path: &str) -> &'a FileDiff {
     changes.files.iter().find(|file| file.path == path).unwrap()
 }
@@ -33,7 +42,7 @@ fn local_changes_are_the_diff_since_head_plus_untracked_files() {
     let root = root_of(&dir);
     fs::write(dir.path().join("notes.txt"), "first\nsecond\n").unwrap();
     let runner = git_in(&root, "notes.txt\0", &[]);
-    let changes = fetch_local_changes(&runner).unwrap();
+    let changes = fetch_local_changes(&runner, UntrackedLimits::default()).unwrap();
     assert_eq!(changes.source, Source::Local(root.clone()));
     assert_eq!(changes.title, LOCAL_TITLE);
     assert_eq!(changes.notice, None);
@@ -70,7 +79,7 @@ fn local_changes_are_the_diff_since_head_plus_untracked_files() {
 fn the_diff_has_fixed_prefixes_and_runs_no_external_program() {
     let dir = TempDir::new();
     let runner = git_in(&root_of(&dir), "", &[]);
-    fetch_local_changes(&runner).unwrap();
+    fetch_local_changes(&runner, UntrackedLimits::default()).unwrap();
     let diff_args = &runner.args()[2];
     for flag in [
         "--src-prefix=a/",
@@ -88,7 +97,8 @@ fn the_diff_has_fixed_prefixes_and_runs_no_external_program() {
 #[test]
 fn without_untracked_files_only_the_diff_is_shown() {
     let dir = TempDir::new();
-    let changes = fetch_local_changes(&git_in(&root_of(&dir), "", &[])).unwrap();
+    let changes =
+        fetch_local_changes(&git_in(&root_of(&dir), "", &[]), UntrackedLimits::default()).unwrap();
     assert_eq!(changes.files.len(), 1);
 }
 
@@ -129,7 +139,7 @@ fn binary_and_big_untracked_files_get_gits_blob_id() {
         "logo.bin\0big.log\0",
         &["1111111aaaa\n", "2222222bbbb\n"],
     );
-    let changes = fetch_local_changes(&runner).unwrap();
+    let changes = fetch_local_changes(&runner, UntrackedLimits::default()).unwrap();
     let logo = file_named(&changes, "logo.bin");
     assert_eq!(
         (&logo.content, logo.content_id.as_deref()),
@@ -149,7 +159,11 @@ fn binary_and_big_untracked_files_get_gits_blob_id() {
 #[test]
 fn a_big_file_counts_as_1_mib_towards_the_byte_limit() {
     let dir = TempDir::new();
-    let files = MAX_UNTRACKED_TOTAL_BYTES / MAX_UNTRACKED_FILE_BYTES;
+    let limits = UntrackedLimits {
+        read_files: 10,
+        ..small_limits()
+    };
+    let files = limits.read_bytes / MAX_UNTRACKED_FILE_BYTES;
     let mut listing = String::new();
     for index in 0..files {
         let name = format!("{index:02}.log");
@@ -159,7 +173,8 @@ fn a_big_file_counts_as_1_mib_towards_the_byte_limit() {
         listing.push('\0');
     }
     let blob_ids = vec!["1111111aaaa\n"; usize::try_from(files).unwrap()];
-    let changes = fetch_local_changes(&git_in(&root_of(&dir), &listing, &blob_ids)).unwrap();
+    let changes =
+        fetch_local_changes(&git_in(&root_of(&dir), &listing, &blob_ids), limits).unwrap();
     assert_eq!(changes.notice, None, "{files} MiB counted");
     let last = file_named(&changes, &format!("{:02}.log", files - 1));
     assert_eq!(last.content, FileContent::TooLarge);
@@ -205,7 +220,7 @@ fn binary_follows_gits_rule_of_a_nul_in_the_first_8000_bytes() {
     fs::write(dir.path().join("early.bin"), early_nul).unwrap();
     fs::write(dir.path().join("latin1.txt"), [0xE9, b'a', b'\n']).unwrap();
     let runner = git_in(&root, "late.txt\0early.bin\0latin1.txt\0", &["3333333\n"]);
-    let changes = fetch_local_changes(&runner).unwrap();
+    let changes = fetch_local_changes(&runner, UntrackedLimits::default()).unwrap();
     assert!(matches!(
         file_named(&changes, "late.txt").content,
         FileContent::Hunks(_)
@@ -228,7 +243,7 @@ fn files_too_big_to_hash_are_told_apart_by_their_size() {
     let huge = File::create(dir.path().join("huge.iso")).unwrap();
     huge.set_len(MAX_HASHED_BYTES + 1).unwrap();
     let runner = git_in(&root, "huge.iso\0", &[]);
-    let changes = fetch_local_changes(&runner).unwrap();
+    let changes = fetch_local_changes(&runner, UntrackedLimits::default()).unwrap();
     let huge = file_named(&changes, "huge.iso");
     assert_eq!(huge.content, FileContent::TooLarge);
     assert_eq!(
@@ -250,7 +265,7 @@ fn a_failing_hash_object_leaves_no_id() {
         Ok("logo.bin\0"),
         Err("hash failed"),
     ]);
-    let changes = fetch_local_changes(&runner).unwrap();
+    let changes = fetch_local_changes(&runner, UntrackedLimits::default()).unwrap();
     assert_eq!(file_named(&changes, "logo.bin").content_id, None);
 }
 
@@ -262,7 +277,7 @@ fn symlinks_show_where_they_point_and_are_never_followed() {
     symlink(dir.path().join("secret.env"), dir.path().join("link")).unwrap();
     symlink("/dev/zero", dir.path().join("zero")).unwrap();
     let runner = git_in(&root, "link\0zero\0", &[]);
-    let changes = fetch_local_changes(&runner).unwrap();
+    let changes = fetch_local_changes(&runner, UntrackedLimits::default()).unwrap();
     let target = dir.path().join("secret.env").to_str().unwrap().to_string();
     assert_eq!(
         file_named(&changes, "link").content,
@@ -281,7 +296,11 @@ fn symlinks_show_where_they_point_and_are_never_followed() {
 fn folders_and_vanished_files_have_no_content() {
     let dir = TempDir::new();
     fs::create_dir(dir.path().join("nested")).unwrap();
-    let changes = fetch_local_changes(&git_in(&root_of(&dir), "nested/\0gone.txt\0", &[])).unwrap();
+    let changes = fetch_local_changes(
+        &git_in(&root_of(&dir), "nested/\0gone.txt\0", &[]),
+        UntrackedLimits::default(),
+    )
+    .unwrap();
     assert_eq!(
         file_named(&changes, "nested/").content,
         FileContent::NoTextChanges
@@ -296,20 +315,21 @@ fn folders_and_vanished_files_have_no_content() {
 fn only_the_first_untracked_files_are_read() {
     let dir = TempDir::new();
     let mut listing = String::new();
-    for index in 0..=MAX_UNTRACKED_FILES {
-        let name = format!("f{index:03}.txt");
+    for index in 0..3 {
+        let name = format!("f{index}.txt");
         fs::write(dir.path().join(&name), "x\n").unwrap();
         listing.push_str(&name);
         listing.push('\0');
     }
-    let changes = fetch_local_changes(&git_in(&root_of(&dir), &listing, &[])).unwrap();
-    let last = file_named(&changes, &format!("f{MAX_UNTRACKED_FILES:03}.txt"));
+    let changes =
+        fetch_local_changes(&git_in(&root_of(&dir), &listing, &[]), small_limits()).unwrap();
+    let last = file_named(&changes, "f2.txt");
     assert_eq!(
         (&last.content, &last.content_id),
         (&FileContent::NotRead, &None)
     );
     assert!(matches!(
-        file_named(&changes, "f000.txt").content,
+        file_named(&changes, "f1.txt").content,
         FileContent::Hunks(_)
     ));
     assert_eq!(
@@ -322,7 +342,11 @@ fn only_the_first_untracked_files_are_read() {
 fn only_so_many_bytes_of_untracked_files_are_read() {
     let dir = TempDir::new();
     let one_mib = vec![b'x'; usize::try_from(MAX_UNTRACKED_FILE_BYTES).unwrap()];
-    let files = MAX_UNTRACKED_TOTAL_BYTES / MAX_UNTRACKED_FILE_BYTES + 1;
+    let limits = UntrackedLimits {
+        read_files: 10,
+        ..small_limits()
+    };
+    let files = limits.read_bytes / MAX_UNTRACKED_FILE_BYTES + 1;
     let mut listing = String::new();
     for index in 0..files {
         let name = format!("{index:02}.txt");
@@ -330,7 +354,7 @@ fn only_so_many_bytes_of_untracked_files_are_read() {
         listing.push_str(&name);
         listing.push('\0');
     }
-    let changes = fetch_local_changes(&git_in(&root_of(&dir), &listing, &[])).unwrap();
+    let changes = fetch_local_changes(&git_in(&root_of(&dir), &listing, &[]), limits).unwrap();
     assert_eq!(
         file_named(&changes, &format!("{:02}.txt", files - 1)).content,
         FileContent::NotRead
@@ -349,7 +373,7 @@ fn a_file_both_deleted_and_untracked_shows_once_as_untracked() {
         Ok(deleted),
         Ok("keep.txt\0"),
     ]);
-    let changes = fetch_local_changes(&runner).unwrap();
+    let changes = fetch_local_changes(&runner, UntrackedLimits::default()).unwrap();
     assert_eq!(changes.files.len(), 1);
     assert_eq!(
         changes.files[0].content,
@@ -366,7 +390,7 @@ fn a_repository_without_commits_compares_with_the_empty_tree() {
         Ok(DIFF),
         Ok(""),
     ]);
-    let changes = fetch_local_changes(&runner).unwrap();
+    let changes = fetch_local_changes(&runner, UntrackedLimits::default()).unwrap();
     assert_eq!(changes.files.len(), 1);
     let args = runner.args();
     assert_eq!(
@@ -380,7 +404,7 @@ fn a_repository_without_commits_compares_with_the_empty_tree() {
 fn outside_a_repository_gits_error_is_shown() {
     let runner = FakeRunner::new(vec![Err("fatal: not a git repository")]);
     assert_eq!(
-        fetch_local_changes(&runner).unwrap_err(),
+        fetch_local_changes(&runner, UntrackedLimits::default()).unwrap_err(),
         "fatal: not a git repository"
     );
 }
@@ -388,20 +412,36 @@ fn outside_a_repository_gits_error_is_shown() {
 #[test]
 fn a_failing_git_diff_is_an_error() {
     let runner = FakeRunner::new(vec![Ok("/repo"), Ok("abc"), Err("diff failed")]);
-    assert_eq!(fetch_local_changes(&runner).unwrap_err(), "diff failed");
+    assert_eq!(
+        fetch_local_changes(&runner, UntrackedLimits::default()).unwrap_err(),
+        "diff failed"
+    );
 }
 
 #[test]
 fn only_the_first_untracked_files_are_listed() {
     let dir = TempDir::new();
-    let listing: String = (0..=MAX_UNTRACKED_LISTED)
+    let limits = small_limits();
+    let listing: String = (0..=limits.listed)
         .map(|index| format!("gone{index}\0"))
         .collect();
-    let changes = fetch_local_changes(&git_in(&root_of(&dir), &listing, &[])).unwrap();
-    assert_eq!(changes.files.len(), 1 + MAX_UNTRACKED_LISTED);
+    let changes = fetch_local_changes(&git_in(&root_of(&dir), &listing, &[]), limits).unwrap();
+    assert_eq!(changes.files.len(), 1 + limits.listed);
     assert_eq!(
         changes.notice.as_deref(),
         Some("1 untracked file not listed: add generated files to .gitignore")
+    );
+}
+
+#[test]
+fn by_default_300_of_1000_listed_untracked_files_and_10_mib_are_read() {
+    assert_eq!(
+        UntrackedLimits::default(),
+        UntrackedLimits {
+            listed: 1000,
+            read_files: 300,
+            read_bytes: 10 * 1024 * 1024,
+        }
     );
 }
 

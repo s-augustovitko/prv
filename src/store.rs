@@ -17,10 +17,9 @@ pub struct FileMarks {
     pub noop: Option<String>,
 }
 
-/// Groups as the grouping AI returned them, kept with the hash of the PR content they were made for.
+/// Groups as the grouping AI last returned them for a PR.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct SavedGroups {
-    pub content_hash: String,
     pub groups: Vec<Group>,
 }
 

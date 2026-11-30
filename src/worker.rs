@@ -34,8 +34,8 @@ pub enum WorkerMessage {
         result: Result<f64, String>,
     },
     Grouped {
+        request: u64,
         pr_key: String,
-        content_hash: String,
         result: Result<Vec<Group>, String>,
     },
     BrowserOpened(Result<(), String>),

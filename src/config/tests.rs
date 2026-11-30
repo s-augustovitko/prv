@@ -295,3 +295,57 @@ fn debug_output_hides_the_grouping_api_key_too() {
     .unwrap();
     assert!(!format!("{config:?}").contains("grouping-secret"));
 }
+
+#[test]
+fn limits_default_when_missing() {
+    let config = Config::from_vars(|_| None).unwrap();
+    assert_eq!(config.untracked_limits, UntrackedLimits::default());
+    assert_eq!(config.prompt_limits, PromptLimits::default());
+}
+
+#[test]
+fn limits_are_read_from_the_vars() {
+    let config = Config::from_vars(vars(&[
+        ("MAX_UNTRACKED_LISTED", "2000"),
+        ("MAX_UNTRACKED_FILES", " 500 "),
+        ("MAX_UNTRACKED_TOTAL_BYTES", "20971520"),
+        ("GROUPING_MAX_FILES", "400"),
+        ("GROUPING_MAX_CHARS", "800000"),
+    ]))
+    .unwrap();
+    assert_eq!(
+        config.untracked_limits,
+        UntrackedLimits {
+            listed: 2000,
+            read_files: 500,
+            read_bytes: 20_971_520,
+        }
+    );
+    assert_eq!(
+        config.prompt_limits,
+        PromptLimits {
+            files: 400,
+            chars: 800_000,
+        }
+    );
+}
+
+#[test]
+fn limits_that_are_not_whole_numbers_above_0_are_errors() {
+    let keys = [
+        "MAX_UNTRACKED_LISTED",
+        "MAX_UNTRACKED_FILES",
+        "MAX_UNTRACKED_TOTAL_BYTES",
+        "GROUPING_MAX_FILES",
+        "GROUPING_MAX_CHARS",
+    ];
+    for key in keys {
+        for value in ["0", "-5", "+5", "1.5", "10k", "99999999999999999999999"] {
+            let error = Config::from_vars(vars(&[(key, value)])).unwrap_err();
+            assert_eq!(
+                error,
+                format!("{key} must be a whole number above 0, got {value:?}")
+            );
+        }
+    }
+}

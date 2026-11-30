@@ -4,7 +4,7 @@ use super::Focus;
 
 /// Keeps what the reviewer was looking at when a PR is refreshed: the tab, the selected file,
 /// the scroll, the search and a running grouping. Removed groups stay removed; groups shown
-/// stay shown with their collapsed state, unless the refresh changed the PR's content.
+/// stay shown, with their collapsed state while the groups are the same.
 pub(super) fn keep_view(old: &ReviewState, new: &mut ReviewState) {
     new.tab = old.tab;
     new.search.clone_from(&old.search);

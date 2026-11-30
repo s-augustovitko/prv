@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use crate::grouping::GroupingProvider;
+use crate::grouping::{GroupingProvider, PromptLimits};
+use crate::local::UntrackedLimits;
 use crate::verdict::Thresholds;
 
 const DEFAULT_LOCAL_HOST: &str = "http://localhost:11434";
@@ -39,6 +40,8 @@ pub struct Config {
     pub model: String,
     pub thresholds: Thresholds,
     pub grouping: GroupingProvider,
+    pub untracked_limits: UntrackedLimits,
+    pub prompt_limits: PromptLimits,
 }
 
 impl Config {
@@ -98,6 +101,25 @@ impl Config {
                 ));
             }
         };
+        let limit = |key: &str| value(key).map(|v| positive_number(key, &v)).transpose();
+        let count = |key: &str, default: usize| match limit(key)? {
+            Some(number) => {
+                usize::try_from(number).map_err(|_| format!("{key} is too big, got {number}"))
+            }
+            None => Ok(default),
+        };
+        let untracked_defaults = UntrackedLimits::default();
+        let untracked_limits = UntrackedLimits {
+            listed: count("MAX_UNTRACKED_LISTED", untracked_defaults.listed)?,
+            read_files: count("MAX_UNTRACKED_FILES", untracked_defaults.read_files)?,
+            read_bytes: limit("MAX_UNTRACKED_TOTAL_BYTES")?
+                .unwrap_or(untracked_defaults.read_bytes),
+        };
+        let prompt_defaults = PromptLimits::default();
+        let prompt_limits = PromptLimits {
+            files: count("GROUPING_MAX_FILES", prompt_defaults.files)?,
+            chars: count("GROUPING_MAX_CHARS", prompt_defaults.chars)?,
+        };
 
         Ok(Config {
             default_provider,
@@ -107,6 +129,8 @@ impl Config {
             model: value("OLLAMA_MODEL").unwrap_or_else(|| DEFAULT_MODEL.to_string()),
             thresholds,
             grouping,
+            untracked_limits,
+            prompt_limits,
         })
     }
 
@@ -162,6 +186,16 @@ fn percentage(key: &str, text: &str) -> Result<f64, String> {
     }
 }
 
+/// A whole number above 0, like `300`.
+fn positive_number(key: &str, text: &str) -> Result<u64, String> {
+    match text.parse::<u64>() {
+        Ok(number) if number > 0 && text.chars().all(|c| c.is_ascii_digit()) => Ok(number),
+        _ => Err(format!(
+            "{key} must be a whole number above 0, got {text:?}"
+        )),
+    }
+}
+
 /// Shows whether an API key is set without showing the key.
 impl std::fmt::Debug for Config {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -178,6 +212,8 @@ impl std::fmt::Debug for Config {
             .field("model", &self.model)
             .field("thresholds", &self.thresholds)
             .field("grouping", &self.grouping)
+            .field("untracked_limits", &self.untracked_limits)
+            .field("prompt_limits", &self.prompt_limits)
             .finish()
     }
 }

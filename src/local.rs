@@ -10,11 +10,6 @@ use crate::runner::CommandRunner;
 const LOCAL_TITLE: &str = "Uncommitted changes";
 /// An untracked file bigger than this is listed but not shown.
 const MAX_UNTRACKED_FILE_BYTES: u64 = 1024 * 1024;
-/// How many untracked files are listed, and how many of them (and how many bytes) are read at
-/// most: a missing `.gitignore` could otherwise list and send a whole `node_modules` to Clef.
-const MAX_UNTRACKED_LISTED: usize = 1000;
-const MAX_UNTRACKED_FILES: usize = 200;
-const MAX_UNTRACKED_TOTAL_BYTES: u64 = 10 * 1024 * 1024;
 /// Files bigger than this are not hashed either; their size tells them apart.
 const MAX_HASHED_BYTES: u64 = 100 * 1024 * 1024;
 /// Git calls a file binary when a NUL byte is in its first this many bytes.
@@ -22,9 +17,31 @@ const BINARY_CHECK_BYTES: usize = 8000;
 /// The line git adds under a hunk whose last line has no newline.
 const NO_NEWLINE: &str = "\\ No newline at end of file";
 
+/// How many untracked files are listed, and how many of them (and how many bytes) are read at
+/// most: a missing `.gitignore` could otherwise list and send a whole `node_modules` to Clef.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct UntrackedLimits {
+    pub listed: usize,
+    pub read_files: usize,
+    pub read_bytes: u64,
+}
+
+impl Default for UntrackedLimits {
+    fn default() -> UntrackedLimits {
+        UntrackedLimits {
+            listed: 1000,
+            read_files: 300,
+            read_bytes: 10 * 1024 * 1024,
+        }
+    }
+}
+
 /// The uncommitted changes of the repository in the current directory: everything since the
 /// last commit, staged or not (`git diff HEAD`), plus the untracked files when there are any.
-pub fn fetch_local_changes(runner: &dyn CommandRunner) -> Result<PullRequest, String> {
+pub fn fetch_local_changes(
+    runner: &dyn CommandRunner,
+    limits: UntrackedLimits,
+) -> Result<PullRequest, String> {
     let root = runner
         .run("git", &["rev-parse", "--show-toplevel"], None)?
         .trim()
@@ -54,7 +71,7 @@ pub fn fetch_local_changes(runner: &dyn CommandRunner) -> Result<PullRequest, St
         .split('\0')
         .filter(|path| !path.is_empty())
         .collect();
-    let unlisted = all_untracked.len().saturating_sub(MAX_UNTRACKED_LISTED);
+    let unlisted = all_untracked.len().saturating_sub(limits.listed);
     let untracked = &all_untracked[..all_untracked.len() - unlisted];
     // A file removed from the index but still on disk is both deleted and untracked: it is
     // shown once, as the untracked file it is now.
@@ -63,7 +80,7 @@ pub fn fetch_local_changes(runner: &dyn CommandRunner) -> Result<PullRequest, St
         .into_iter()
         .filter(|file| !untracked_paths.contains(file.path.as_str()))
         .collect();
-    let (untracked_files, unread) = untracked_files(runner, &root, untracked);
+    let (untracked_files, unread) = untracked_files(runner, &root, untracked, limits);
     files.extend(untracked_files);
     let notice = untracked_notice(unread, unlisted);
     Ok(PullRequest {
@@ -117,6 +134,7 @@ fn untracked_files(
     runner: &dyn CommandRunner,
     root: &str,
     paths: &[&str],
+    limits: UntrackedLimits,
 ) -> (Vec<FileDiff>, usize) {
     let (mut read_files, mut read_bytes, mut unread) = (0, 0, 0);
     let files = paths
@@ -132,9 +150,7 @@ fn untracked_files(
                 Ok(metadata) if metadata.is_file() => {
                     let size = metadata.len();
                     let counted = size.min(MAX_UNTRACKED_FILE_BYTES);
-                    if read_files >= MAX_UNTRACKED_FILES
-                        || read_bytes + counted > MAX_UNTRACKED_TOTAL_BYTES
-                    {
+                    if read_files >= limits.read_files || read_bytes + counted > limits.read_bytes {
                         unread += 1;
                         return file(path, FileContent::NotRead, None);
                     }

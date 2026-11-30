@@ -12,9 +12,7 @@ const NO_GROUPS_IN_NOOPS: &str = "Groups are not shown in the No-ops tab";
 
 const NOTHING_TO_GROUP: &str = "Nothing to group: every changed file is a no-op";
 
-const NO_MATCHING_GROUPS: &str = "The AI's groups did not match any file, press g to try again";
-
-const PR_CHANGED_WHILE_GROUPING: &str = "The changes moved on while grouping, press g again";
+const NO_MATCHING_GROUPS: &str = "The AI's groups did not match any file, press G to try again";
 
 impl App {
     pub(super) fn toggle_grouping(&mut self) -> Vec<Effect> {
@@ -27,6 +25,9 @@ impl App {
         }
         let selected = selected_row(state);
         if state.groups.take().is_some() {
+            // Ungrouping cancels a running regrouping: its answer is dropped.
+            state.grouping_running = false;
+            self.group_request += 1;
             keep_selection(state, selected);
             return Vec::new();
         }
@@ -38,34 +39,53 @@ impl App {
             show_groups(state, groups);
             return Vec::new();
         }
+        self.request_grouping()
+    }
+
+    /// Asks the AI for new groups, even when groups are saved or shown.
+    pub(super) fn regroup(&mut self) -> Vec<Effect> {
+        let Screen::Review(state) = &self.screen else {
+            return Vec::new();
+        };
+        if state.tab == Tab::NoOps {
+            self.status = NO_GROUPS_IN_NOOPS.into();
+            return Vec::new();
+        }
+        if state.grouping_running {
+            self.status = GROUPING_RUNNING.into();
+            return Vec::new();
+        }
+        self.request_grouping()
+    }
+
+    /// Asks the AI to group the files; the answer to any earlier request will be dropped.
+    fn request_grouping(&mut self) -> Vec<Effect> {
+        let Screen::Review(state) = &mut self.screen else {
+            return Vec::new();
+        };
         let files = state.real_hunks_for_grouping();
         if files.is_empty() {
             self.status = NOTHING_TO_GROUP.into();
             return Vec::new();
         }
         state.grouping_running = true;
+        self.group_request += 1;
+        self.group_request_pr_key = state.pr().source.key();
         vec![Effect::Group {
-            pr_key: state.pr().source.key(),
-            content_hash: state.content_hash().to_string(),
+            request: self.group_request,
+            pr_key: self.group_request_pr_key.clone(),
             files,
         }]
     }
 
-    /// Shows and saves the groups, unless they were not asked for, or were asked for another PR or
-    /// for content the PR no longer has.
-    pub(super) fn apply_groups(
-        &mut self,
-        pr_key: &str,
-        content_hash: &str,
-        result: Result<Vec<Group>, String>,
-    ) {
-        // Saved for the content they were made for even when nothing waits for them any more,
-        // so opening that PR again does not ask the AI again.
+    /// Shows and saves the groups, unless they were not asked for, or were asked for another PR.
+    pub(super) fn apply_groups(&mut self, pr_key: &str, result: Result<Vec<Group>, String>) {
+        // Saved even when nothing waits for them any more, so opening that PR again does not
+        // ask the AI again.
         if let Ok(groups) = &result
-            && self.groups_worth_saving(pr_key, content_hash, groups)
+            && self.groups_worth_saving(pr_key, groups)
         {
             let saved = SavedGroups {
-                content_hash: content_hash.to_string(),
                 groups: groups.clone(),
             };
             if let Err(e) = self.store.save_groups(pr_key, &saved) {
@@ -79,10 +99,6 @@ impl App {
             return;
         }
         state.grouping_running = false;
-        if content_hash != state.content_hash() {
-            self.status = PR_CHANGED_WHILE_GROUPING.into();
-            return;
-        }
         match result {
             Ok(groups) => {
                 let groups = normalized(groups, state);
@@ -96,25 +112,22 @@ impl App {
         }
     }
 
-    /// Whether the AI's groups are worth keeping: never over groups made for newer content of
-    /// the PR on screen, and never when none of them matches a file.
-    fn groups_worth_saving(&self, pr_key: &str, content_hash: &str, groups: &[Group]) -> bool {
+    /// Whether the AI's groups are worth keeping: never when none of them matches a file.
+    fn groups_worth_saving(&self, pr_key: &str, groups: &[Group]) -> bool {
         match &self.screen {
             Screen::Review(state) if state.pr().source.key() == pr_key => {
-                state.content_hash() == content_hash
-                    && groups_match_files(&normalized(groups.to_vec(), state))
+                groups_match_files(&normalized(groups.to_vec(), state))
             }
             _ => groups.iter().any(|group| !group.files.is_empty()),
         }
     }
 }
 
-/// The groups saved for this PR, if they were made for its current content and put at least one
-/// file in a group of its own.
+/// The groups last saved for this PR, fitted to its current files: new files go to "Ungrouped".
+/// None when they put no file in a group of its own.
 pub(super) fn saved_groups(store: &Store, state: &ReviewState) -> Option<Vec<Group>> {
     store
         .load_groups(&state.pr().source.key())
-        .filter(|saved| saved.content_hash == state.content_hash())
         .map(|saved| normalized(saved.groups, state))
         .filter(|groups| groups_match_files(groups))
 }

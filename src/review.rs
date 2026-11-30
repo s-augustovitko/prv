@@ -14,7 +14,7 @@ mod test_helpers;
 
 pub use diff_layout::DiffLine;
 
-use marks::{file_hash, hash_files};
+use marks::file_hash;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Tab {
@@ -86,14 +86,12 @@ pub struct ReviewState {
     pub list_offset: usize,
     /// Per file, the hash a review mark must match: it changes only when the file's diff does.
     file_hashes: Vec<String>,
-    content_hash: String,
     file_index: HashMap<String, usize>,
 }
 
 impl ReviewState {
     pub fn new(pr: PullRequest, verdicts: Vec<Vec<Verdict>>, marks: Marks) -> ReviewState {
         let file_hashes = pr.files.iter().map(file_hash).collect();
-        let content_hash = hash_files(&pr.files);
         let file_index = pr
             .files
             .iter()
@@ -102,7 +100,6 @@ impl ReviewState {
             .collect();
         ReviewState {
             file_hashes,
-            content_hash,
             file_index,
             pr,
             verdicts,
@@ -162,11 +159,6 @@ impl ReviewState {
                 .map(Row::File)
                 .collect(),
         }
-    }
-
-    /// Hash of every file and hunk of the PR, so saved groups are reused only for the same changes.
-    pub fn content_hash(&self) -> &str {
-        &self.content_hash
     }
 
     /// Collapses or expands the selected group; does nothing when a file is selected.

@@ -49,8 +49,8 @@ pub enum Effect {
         jobs: Vec<HunkJob>,
     },
     Group {
+        request: u64,
         pr_key: String,
-        content_hash: String,
         files: Vec<(String, String)>,
     },
 }

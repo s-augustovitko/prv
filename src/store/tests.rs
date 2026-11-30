@@ -117,7 +117,6 @@ fn groups_round_trip_per_pr() {
     let store = Store::new(dir.path().to_path_buf());
     assert_eq!(store.load_groups("o/r#1"), None);
     let saved = SavedGroups {
-        content_hash: "hash".to_string(),
         groups: vec![group("Core", &["a.rs"])],
     };
     store.save_groups("o/r#1", &saved).unwrap();
@@ -164,10 +163,7 @@ fn prune_deletes_old_marks_and_groups_files() {
     let dir = TempDir::new();
     let store = Store::new(dir.path().to_path_buf());
     store.save_marks("o/r#1", &Marks::new()).unwrap();
-    let saved = SavedGroups {
-        content_hash: String::new(),
-        groups: Vec::new(),
-    };
+    let saved = SavedGroups { groups: Vec::new() };
     store.save_groups("o/r#1", &saved).unwrap();
     store.prune(unix_now() + 29 * DAY);
     assert!(dir.path().join("marks/o_r_1.json").exists());
@@ -285,4 +281,18 @@ fn local_keys_that_would_share_a_file_name_do_not() {
         assert!(store.load_marks(key).is_empty(), "{key} has its own file");
     }
     assert_eq!(store.load_marks("local:/p/日本"), marks);
+}
+
+#[test]
+fn groups_saved_by_older_versions_still_load() {
+    let dir = TempDir::new();
+    let store = Store::new(dir.path().to_path_buf());
+    fs::create_dir_all(dir.path().join("groups")).unwrap();
+    fs::write(
+        dir.path().join("groups/o_r_1.json"),
+        r#"{"content_hash":"hash","groups":[{"name":"Core","files":["a.rs"]}]}"#,
+    )
+    .unwrap();
+    let saved = store.load_groups("o/r#1").map(|saved| saved.groups);
+    assert_eq!(saved, Some(vec![group("Core", &["a.rs"])]));
 }
