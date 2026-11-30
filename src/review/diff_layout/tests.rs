@@ -7,11 +7,12 @@ use crate::verdict::Verdict;
 #[test]
 fn diff_line_count_adds_the_note_headers_and_markers() {
     let mut state = state();
+    state.selected = 1;
     assert_eq!(state.diff_line_count(), 4, "note + header + 2 lines");
     state.tab = Tab::Functional;
     assert_eq!(state.diff_line_count(), 3, "header + line + marker");
     state.tab = Tab::NoOps;
-    state.selected = 1;
+    state.selected = 2;
     assert_eq!(
         state.diff_line_count(),
         3,
@@ -22,7 +23,7 @@ fn diff_line_count_adds_the_note_headers_and_markers() {
 #[test]
 fn diff_line_count_is_one_for_files_without_hunks_and_zero_without_a_file() {
     let mut state = state();
-    state.selected = 1;
+    state.selected = 2;
     assert_eq!(state.diff_line_count(), 1);
     state.selected = 99;
     assert_eq!(state.diff_line_count(), 0);
@@ -32,20 +33,28 @@ fn diff_line_count_is_one_for_files_without_hunks_and_zero_without_a_file() {
 fn selected_group_counts_a_separator_per_file() {
     let mut state = state();
     state.groups = Some(vec![group("All", &["src/a.rs", "logo.png"])]);
-    assert!(state.group_selected());
+    assert!(state.group_or_folder_selected());
     assert_eq!(state.selected_files(), [CODE, BINARY]);
     assert_eq!(state.diff_line_count(), 1 + 4 + 1 + 1);
-    state.selected = 1;
-    assert!(!state.group_selected());
+    state.selected = 2;
+    assert!(!state.group_or_folder_selected());
     assert_eq!(state.selected_files(), [CODE]);
     assert_eq!(state.diff_line_count(), 4);
+}
+
+#[test]
+fn selected_folder_counts_a_separator_per_file() {
+    let state = state();
+    assert!(state.group_or_folder_selected());
+    assert_eq!(state.selected_files(), [CODE]);
+    assert_eq!(state.diff_line_count(), 1 + 4);
 }
 
 #[test]
 fn nothing_selected_has_no_files() {
     let mut state = state();
     state.selected = 99;
-    assert!(!state.group_selected());
+    assert!(!state.group_or_folder_selected());
     assert_eq!(state.selected_files(), Vec::<usize>::new());
 }
 
@@ -62,6 +71,7 @@ fn hidden_noop_hunks_are_counted_outside_the_noops_tab() {
 #[test]
 fn diff_layout_lists_every_line_in_order() {
     let mut state = state();
+    state.selected = 1;
     assert_eq!(
         state.diff_layout(),
         [
@@ -114,6 +124,7 @@ fn only_paths_headers_and_hunk_lines_are_searchable() {
 #[test]
 fn search_matches_ignore_case() {
     let mut state = state();
+    state.selected = 1;
     assert_eq!(state.search_matches(), Vec::<usize>::new());
     state.search = "B".to_string();
     assert_eq!(state.search_matches(), [3]);
@@ -144,6 +155,7 @@ fn search_matches_tabs_as_drawn() {
         pr.files[CODE].content = FileContent::Hunks(vec![hunk("@@ -1 +1 @@", &["+a\tb"])]);
     });
     state.verdicts[CODE] = vec![Verdict::Real];
+    state.selected = 1;
     state.search = "a    b".to_string();
     assert_eq!(state.search_matches(), [1]);
 }
@@ -175,6 +187,7 @@ fn file_bars_do_not_count_toward_the_diff_width() {
 #[test]
 fn warned_hunks_stay_with_the_real_changes() {
     let mut state = state();
+    state.selected = 1;
     state.verdicts[CODE][1] = Verdict::NoOpWithWarning;
     assert_eq!(state.hunks_in_tab(CODE, Tab::Changes), [0, 1]);
     assert_eq!(state.hunks_in_tab(CODE, Tab::NoOps), Vec::<usize>::new());

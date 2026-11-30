@@ -50,6 +50,7 @@ fn groups_arrive_and_g_removes_them() {
         .collect();
     assert_eq!(names, ["B", "Ungrouped"]);
     press(&mut app, KeyCode::Down);
+    press(&mut app, KeyCode::Down);
     assert_eq!(press(&mut app, KeyCode::Char('g')), Vec::new());
     assert_eq!(review(&app).groups, None);
     assert_eq!(review(&app).rows()[review(&app).selected], Row::File(1));
@@ -165,7 +166,7 @@ fn enter_collapses_and_expands_the_selected_group() {
     app.handle_message(grouped(&app, Ok(groups_reply())));
     let rows = review(&app).rows().len();
     press(&mut app, KeyCode::Enter);
-    assert_eq!(review(&app).rows().len(), rows - 1);
+    assert_eq!(review(&app).rows().len(), rows - 2, "its folder and file");
     assert_eq!(review(&app).selected, 0);
     press(&mut app, KeyCode::Enter);
     assert_eq!(review(&app).rows().len(), rows);
@@ -182,6 +183,25 @@ fn new_or_removed_groups_start_expanded() {
     press(&mut app, KeyCode::Char('g'));
     press(&mut app, KeyCode::Char('g'));
     assert_eq!(review(&app).collapsed, HashSet::new());
+}
+
+#[test]
+fn folders_collapsed_outside_groups_stay_collapsed_after_grouping() {
+    let dir = TempDir::new();
+    let mut app = app(&dir);
+    open(&mut app);
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Char('g'));
+    app.handle_message(grouped(&app, Ok(groups_reply())));
+    press(&mut app, KeyCode::Enter);
+    let src = Row::Folder {
+        group: None,
+        path: "src".to_string(),
+    };
+    assert_eq!(review(&app).collapsed.len(), 2);
+    press(&mut app, KeyCode::Char('g'));
+    press(&mut app, KeyCode::Char('g'));
+    assert_eq!(review(&app).collapsed, HashSet::from([src]));
 }
 
 #[test]

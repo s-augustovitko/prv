@@ -13,23 +13,25 @@ impl ReviewState {
         self.hunks_in_tab(file, Tab::NoOps).len()
     }
 
-    /// Files shown in the diff: the selected file, or every file of the selected group in this tab.
+    /// Files shown in the diff: the selected file, or every file of the selected group or folder
+    /// in this tab.
     pub fn selected_files(&self) -> Vec<usize> {
-        match self.rows().get(self.selected) {
-            Some(Row::File(file)) => vec![*file],
-            Some(Row::GroupHeading(group)) => self.group_files_in_tab(*group),
-            None => Vec::new(),
-        }
+        self.rows()
+            .get(self.selected)
+            .map_or_else(Vec::new, |row| self.in_list_order(&self.row_files(row)))
     }
 
-    /// Whether a group heading is selected, so the diff starts each file with a separator line.
-    fn group_selected(&self) -> bool {
-        matches!(self.rows().get(self.selected), Some(Row::GroupHeading(_)))
+    /// Whether a group or folder is selected, so the diff starts each file with a separator line.
+    fn group_or_folder_selected(&self) -> bool {
+        matches!(
+            self.rows().get(self.selected),
+            Some(Row::GroupHeading(_) | Row::Folder { .. })
+        )
     }
 
     /// Every line the diff panel shows for the selected files, in order.
     pub fn diff_layout(&self) -> Vec<DiffLine> {
-        let separators = self.group_selected();
+        let separators = self.group_or_folder_selected();
         let mut layout = Vec::new();
         for file in self.selected_files() {
             if separators {
@@ -102,7 +104,7 @@ impl ReviewState {
 /// One line of the diff panel; indexes point into `pr.files`, its hunks and their lines.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum DiffLine {
-    /// The bar that starts each file when a whole group is shown.
+    /// The bar that starts each file when a whole group or folder is shown.
     Separator(usize),
     /// How many no-op hunks of the file this tab hides.
     HiddenNote(usize),

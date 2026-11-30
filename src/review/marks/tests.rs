@@ -87,7 +87,7 @@ fn a_mark_goes_stale_when_the_file_changes() {
 fn toggling_a_group_marks_every_file_then_unmarks_them() {
     let mut state = state();
     state.groups = Some(vec![group("All", &["src/a.rs", "logo.png"])]);
-    state.selected = 2;
+    state.selected = 3;
     state.toggle_selected();
     assert!(state.is_reviewed(BINARY, MarkKind::Real));
     state.selected = 0;

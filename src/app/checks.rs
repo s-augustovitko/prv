@@ -212,7 +212,7 @@ fn change_verdicts(state: &mut ReviewState, change: impl FnOnce(&mut Vec<Vec<Ver
     let selected = selected_row(state);
     let top = state.diff_layout().get(state.diff_scroll).copied();
     change(&mut state.verdicts);
-    keep_selection(state, selected);
+    keep_selection(state, selected.as_ref());
     if let Some(top) = top
         && let Some(index) = state.diff_layout().iter().position(|&line| line == top)
     {

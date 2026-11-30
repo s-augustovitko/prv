@@ -325,6 +325,7 @@ fn local_marks_are_kept_per_repository() {
     let dir = TempDir::new();
     let mut app = app(&dir);
     app.handle_message(loaded(&app, Ok(local_changes("/home/me/prv"))));
+    press(&mut app, KeyCode::Down);
     press(&mut app, KeyCode::Char(' '));
     let store = Store::new(dir.path().into());
     assert_eq!(store.load_marks("local:/home/me/prv").len(), 1);

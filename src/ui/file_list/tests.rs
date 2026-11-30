@@ -4,7 +4,7 @@ use ratatui::style::{Color, Modifier};
 
 use crate::app::{Focus, Screen};
 use crate::layout::{review_areas, screen_areas};
-use crate::review::{Row, Tab};
+use crate::review::{Row, Tab, TreeRow};
 use crate::test_support::{TempDir, group};
 use crate::ui::test_helpers::{
     app, draw_app, grouped, review_state_ref, review_state_with, reviewing, state_mut,
@@ -15,10 +15,10 @@ use crate::verdict::Verdict;
 fn a_scrolled_file_list_starts_at_its_offset() {
     let dir = TempDir::new();
     let mut app = reviewing(&dir);
-    state_mut(&mut app).list_offset = 1;
-    state_mut(&mut app).selected = 2;
+    state_mut(&mut app).list_offset = 2;
+    state_mut(&mut app).selected = 3;
     let text = draw_app(&app, 100, 12).text();
-    assert!(!text.contains("[ ] src/a.rs"), "{text}");
+    assert!(!text.contains("[ ] a.rs"), "{text}");
     assert!(text.contains("[ ] logo.png"), "{text}");
 }
 
@@ -29,15 +29,47 @@ fn file_list_shows_checkboxes_and_badges() {
     state_mut(&mut app).toggle_selected();
     let screenshot = draw_app(&app, 100, 12);
     let text = screenshot.text();
-    assert!(text.contains("[x] src/a.rs"), "{text}");
-    assert!(text.contains("[ ] ? src/b.rs"));
-    assert!(text.contains("[ ] logo.png"));
-    assert_eq!(screenshot.style_of("? src/b.rs").fg, Some(Color::Magenta));
+    assert!(text.contains("│  [x] a.rs"), "{text}");
+    assert!(text.contains("│  [ ] ? b.rs"));
+    assert!(text.contains("│[ ] logo.png"));
+    assert_eq!(screenshot.style_of("? b.rs").fg, Some(Color::Magenta));
     assert!(
         screenshot
-            .style_of("[x] src/a.rs")
+            .style_of("[x] a.rs")
             .add_modifier
             .contains(Modifier::REVERSED)
+    );
+}
+
+#[test]
+fn files_hang_below_their_folder_with_its_review_state() {
+    let dir = TempDir::new();
+    let mut app = reviewing(&dir);
+    let text = draw_app(&app, 100, 12).text();
+    assert!(text.contains("│▼ [ ] src  0/2 "), "{text}");
+    state_mut(&mut app).toggle_selected();
+    let text = draw_app(&app, 100, 12).text();
+    assert!(text.contains("│▼ [ ] src  1/2 "), "{text}");
+    state_mut(&mut app).selected = 0;
+    state_mut(&mut app).toggle_selected();
+    let text = draw_app(&app, 100, 12).text();
+    assert!(text.contains("│▼ [x] src  2/2 "), "{text}");
+    assert!(text.contains("│  [x] ? b.rs"), "{text}");
+}
+
+#[test]
+fn collapsed_folders_hide_their_files_and_point_right() {
+    let dir = TempDir::new();
+    let mut app = reviewing(&dir);
+    state_mut(&mut app).selected = 0;
+    state_mut(&mut app).toggle_collapsed();
+    let text = draw_app(&app, 100, 12).text();
+    assert!(text.contains("│▶ [ ] src  0/2 "), "{text}");
+    assert!(!text.contains("a.rs │"), "{text}");
+    assert!(text.contains("│[ ] logo.png"), "{text}");
+    assert!(
+        text.contains(" src · 2 files "),
+        "the diff still shows the folder"
     );
 }
 
@@ -48,8 +80,8 @@ fn warned_hunks_show_a_badge_and_a_marker_in_their_own_tab() {
     state_mut(&mut app).verdicts[0][1] = Verdict::NoOpWithWarning;
     let screenshot = draw_app(&app, 100, 14);
     let text = screenshot.text();
-    assert!(text.contains("[ ] ⚠ src/a.rs"), "{text}");
-    assert_eq!(screenshot.style_of("⚠ src/a.rs").fg, Some(Color::Yellow));
+    assert!(text.contains("[ ] ⚠ a.rs"), "{text}");
+    assert_eq!(screenshot.style_of("⚠ a.rs").fg, Some(Color::Yellow));
     assert!(
         text.contains("⚠ probably a no-op, but Clef is not sure: give it a look"),
         "{text}"
@@ -68,13 +100,13 @@ fn empty_tab_says_no_files() {
 }
 
 #[test]
-fn long_paths_are_cut_from_the_left() {
+fn long_file_names_are_cut_from_the_left() {
     let dir = TempDir::new();
-    let path = "a/very/long/directory/name/src/b.rs";
-    let state = review_state_with(|pr| pr.files[1].path = path.to_string());
+    let name = "a_very_long_file_name_for_the_list.rs";
+    let state = review_state_with(|pr| pr.files[1].path = name.to_string());
     let rows = draw_app(&app(&dir, Screen::Review(Box::new(state))), 80, 12).rows();
-    let cut = format!("│[ ] ? {}│", cut_left(path, 24));
-    assert!(cut.contains("…") && cut.ends_with("/src/b.rs│"), "{cut}");
+    let cut = format!("│[ ] ? {}│", cut_left(name, 24));
+    assert!(cut.contains("…") && cut.ends_with("_list.rs│"), "{cut}");
     assert!(rows.iter().any(|row| row.contains(&cut)), "{rows:#?}");
 }
 
@@ -100,7 +132,7 @@ fn groups_show_headings_with_their_review_state() {
         group("Code", &["src/a.rs", "src/b.rs"]),
         group("Assets", &["logo.png"]),
     ]);
-    state.selected = 3;
+    state.selected = 5;
     state.toggle_selected();
     let text = draw_app(&app, 100, 12).text();
     assert!(text.contains(" Groups "));
@@ -108,7 +140,7 @@ fn groups_show_headings_with_their_review_state() {
     assert!(text.contains("[x] Assets"));
     state_mut(&mut app).selected = 0;
     state_mut(&mut app).toggle_selected();
-    state_mut(&mut app).selected = 3;
+    state_mut(&mut app).selected = 5;
     state_mut(&mut app).toggle_selected();
     let text = draw_app(&app, 100, 12).text();
     assert!(text.contains("[x] Code"), "{text}");
@@ -120,7 +152,12 @@ fn group_heading_without_a_known_group_has_no_name() {
     let dir = TempDir::new();
     let mut app = reviewing(&dir);
     state_mut(&mut app).groups = Some(Vec::new());
-    let line = row_line(review_state_ref(&app), &[Row::GroupHeading(5)], 0, 20);
+    let heading = TreeRow {
+        row: Row::GroupHeading(5),
+        depth: 0,
+        name: String::new(),
+    };
+    let line = row_line(review_state_ref(&app), &heading, 20);
     assert_eq!(line.to_string(), "▼ [x]   0/0");
 }
 
@@ -138,37 +175,38 @@ fn selection_is_bold_inverted_when_focused_and_gray_when_not() {
     let dir = TempDir::new();
     let mut app = reviewing(&dir);
     let screenshot = draw_app(&app, 100, 12);
-    let style = screenshot.style_of("[ ] src/a.rs");
+    let style = screenshot.style_of("[ ] a.rs");
     assert!(
         style
             .add_modifier
             .contains(Modifier::REVERSED | Modifier::BOLD)
     );
-    let row_end = screenshot.0[(30, 3)].style();
+    let row_end = screenshot.0[(30, 4)].style();
     assert!(
         row_end.add_modifier.contains(Modifier::REVERSED),
         "whole row"
     );
     app.focus = Focus::Diff;
-    let style = draw_app(&app, 100, 12).style_of("[ ] src/a.rs");
+    let style = draw_app(&app, 100, 12).style_of("[ ] a.rs");
     assert_eq!(style.bg, Some(Color::DarkGray));
     assert!(!style.add_modifier.contains(Modifier::REVERSED));
 }
 
 #[test]
-fn group_headings_are_colored_bars_and_files_hang_below_them() {
+fn group_headings_are_colored_bars_with_a_tree_below_them() {
     let dir = TempDir::new();
     let mut app = grouped(&dir);
     let state = state_mut(&mut app);
-    state.selected = 1;
+    state.selected = 2;
     state.toggle_selected();
     let screenshot = draw_app(&app, 100, 12);
     let text = screenshot.text();
     assert!(text.contains("│▼ [ ] Core logic  1/2 "), "{text}");
-    assert!(text.contains("│ ├ [x] src/a.rs"), "{text}");
-    assert!(text.contains("│ └ [ ] ? src/b.rs"), "{text}");
+    assert!(text.contains("│  ▼ [ ] src  1/2 "), "{text}");
+    assert!(text.contains("│    [x] a.rs"), "{text}");
+    assert!(text.contains("│    [ ] ? b.rs"), "{text}");
     assert!(text.contains("│▼ [ ] Assets  0/1 "), "{text}");
-    assert!(text.contains("│ └ [ ] logo.png"), "{text}");
+    assert!(text.contains("│  [ ] logo.png"), "{text}");
     let heading = screenshot.style_of("[ ] Assets");
     assert_eq!(
         (heading.fg, heading.bg),
@@ -176,11 +214,15 @@ fn group_headings_are_colored_bars_and_files_hang_below_them() {
     );
     assert!(heading.add_modifier.contains(Modifier::BOLD));
     assert_eq!(
-        screenshot.0[(30, 6)].style().bg,
+        screenshot.0[(30, 7)].style().bg,
         Some(Color::Blue),
         "whole row"
     );
-    assert_eq!(screenshot.style_of(" └ [ ] logo").fg, Some(Color::Blue));
+    assert_ne!(
+        screenshot.style_of("▼ [ ] src").bg,
+        Some(Color::Blue),
+        "folders are plain"
+    );
 }
 
 #[test]
@@ -190,7 +232,7 @@ fn collapsed_groups_hide_their_files_and_point_right() {
     state_mut(&mut app).toggle_collapsed();
     let text = draw_app(&app, 100, 12).text();
     assert!(text.contains("│▶ [ ] Core logic  0/2 "), "{text}");
-    assert!(!text.contains("src/b.rs │"), "{text}");
+    assert!(!text.contains("b.rs │"), "{text}");
     assert!(text.contains("│▼ [ ] Assets  0/1 "), "{text}");
     assert!(
         text.contains(" Core logic · 2 files "),
@@ -208,4 +250,38 @@ fn cut_left_counts_screen_columns() {
     );
     assert_eq!(cut_left("文件", 2), "…");
     assert_eq!(cut_left("文件", 4), "文件");
+}
+
+#[test]
+fn long_folder_names_are_cut_so_the_count_still_fits() {
+    let dir = TempDir::new();
+    let path = "a/very/long/directory/name/src/b.rs";
+    let state = review_state_with(|pr| pr.files[1].path = path.to_string());
+    let rows = draw_app(&app(&dir, Screen::Review(Box::new(state))), 80, 12).rows();
+    let folder = format!(
+        "│▼ [ ] {}  0/1│",
+        cut_left("a/very/long/directory/name/src", 19)
+    );
+    assert!(
+        folder.contains("…") && folder.contains("name/src  0/1"),
+        "{folder}"
+    );
+    assert!(rows.iter().any(|row| row.contains(&folder)), "{rows:#?}");
+}
+
+#[test]
+fn folder_rows_fit_the_width_below_their_indent() {
+    let dir = TempDir::new();
+    let app = reviewing(&dir);
+    let folder = TreeRow {
+        row: Row::Folder {
+            group: None,
+            path: "src/app".to_string(),
+        },
+        depth: 1,
+        name: "src/app".to_string(),
+    };
+    let line = row_line(review_state_ref(&app), &folder, 16);
+    assert_eq!(line.to_string(), "  ▼ [x] …pp  0/0");
+    assert_eq!(text_width(&line.to_string()), 16);
 }

@@ -23,7 +23,7 @@ fn diff_shows_colored_lines_and_markers() {
     assert_eq!(screenshot.style_of("@@ -1 +1 @@ fn").fg, Some(Color::Cyan));
     assert_eq!(screenshot.style_of("-old").fg, Some(Color::Red));
     assert_eq!(screenshot.style_of("+new").fg, Some(Color::Green));
-    state_mut(&mut app).selected = 1;
+    state_mut(&mut app).selected = 2;
     let screenshot = draw_app(&app, 100, 12);
     assert!(screenshot.text().contains("? unchecked: Ollama down"));
 }
@@ -33,7 +33,7 @@ fn checking_hunks_show_a_marker_and_progress() {
     let dir = TempDir::new();
     let mut app = reviewing(&dir);
     state_mut(&mut app).verdicts[1][0] = Verdict::Checking;
-    state_mut(&mut app).selected = 1;
+    state_mut(&mut app).selected = 2;
     let text = draw_app(&app, 100, 12).text();
     assert!(text.contains("… checking"));
     assert!(text.contains("checking 2/3 hunks…"));
@@ -43,7 +43,7 @@ fn checking_hunks_show_a_marker_and_progress() {
 fn files_without_hunks_show_a_description() {
     let dir = TempDir::new();
     let mut app = reviewing(&dir);
-    state_mut(&mut app).selected = 2;
+    state_mut(&mut app).selected = 3;
     assert!(
         draw_app(&app, 100, 12)
             .text()
@@ -109,6 +109,7 @@ fn line_number_columns_fit_the_largest_number() {
         ]);
     });
     state.verdicts[0][1] = Verdict::Real;
+    state.selected = 1;
     let app = app(&dir, Screen::Review(Box::new(state)));
     assert_eq!(
         diff_texts(&app, 10, 80),
@@ -223,7 +224,7 @@ fn group_diff_scrolls_across_separators() {
 }
 
 #[test]
-fn diff_title_names_the_file_or_the_group() {
+fn diff_title_names_the_file_folder_or_group() {
     let dir = TempDir::new();
     let mut app = grouped(&dir);
     let title = |app: &App| {
@@ -232,8 +233,10 @@ fn diff_title_names_the_file_or_the_group() {
     };
     assert_eq!(title(&app), " Core logic · 2 files ");
     state_mut(&mut app).selected = 1;
+    assert_eq!(title(&app), " src · 2 files ");
+    state_mut(&mut app).selected = 2;
     assert_eq!(title(&app), " src/a.rs ");
-    state_mut(&mut app).selected = 3;
+    state_mut(&mut app).selected = 4;
     assert_eq!(title(&app), " Assets · 1 file ");
     state_mut(&mut app).selected = 99;
     assert_eq!(title(&app), "");

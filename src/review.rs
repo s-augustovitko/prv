@@ -8,11 +8,13 @@ use crate::store::Marks;
 use crate::verdict::Verdict;
 
 mod diff_layout;
+mod file_tree;
 mod marks;
 #[cfg(test)]
 mod test_helpers;
 
 pub use diff_layout::DiffLine;
+pub use file_tree::TreeRow;
 
 use marks::file_hash;
 
@@ -60,9 +62,14 @@ impl MarkKind {
     }
 }
 
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Row {
     GroupHeading(usize),
+    /// A folder of the file tree, inside a group or not.
+    Folder {
+        group: Option<usize>,
+        path: String,
+    },
     File(usize),
 }
 
@@ -73,8 +80,8 @@ pub struct ReviewState {
     pub verdicts: Vec<Vec<Verdict>>,
     pub marks: Marks,
     pub groups: Option<Vec<Group>>,
-    /// Indexes of the groups whose files are hidden in the file list.
-    pub collapsed: HashSet<usize>,
+    /// The group and folder rows whose files are hidden in the file list.
+    pub collapsed: HashSet<Row>,
     pub grouping_running: bool,
     pub tab: Tab,
     pub selected: usize,
@@ -134,43 +141,6 @@ impl ReviewState {
             .collect()
     }
 
-    pub fn rows(&self) -> Vec<Row> {
-        self.list_rows(true)
-    }
-
-    /// The file list, with or without the files of collapsed groups.
-    fn list_rows(&self, hide_collapsed: bool) -> Vec<Row> {
-        match &self.groups {
-            Some(groups) if self.tab != Tab::NoOps => (0..groups.len())
-                .flat_map(|group| {
-                    let files = self.group_files_in_tab(group);
-                    let heading = (!files.is_empty()).then_some(Row::GroupHeading(group));
-                    let shown = if hide_collapsed && self.collapsed.contains(&group) {
-                        Vec::new()
-                    } else {
-                        files
-                    };
-                    heading.into_iter().chain(shown.into_iter().map(Row::File))
-                })
-                .collect(),
-            _ => self
-                .files_in_tab(self.tab)
-                .into_iter()
-                .map(Row::File)
-                .collect(),
-        }
-    }
-
-    /// Collapses or expands the selected group; does nothing when a file is selected.
-    pub fn toggle_collapsed(&mut self) {
-        let Some(Row::GroupHeading(group)) = self.rows().get(self.selected).copied() else {
-            return;
-        };
-        if !self.collapsed.remove(&group) {
-            self.collapsed.insert(group);
-        }
-    }
-
     /// `(path, real hunk texts)` of every file shown in a category tab.
     pub fn real_hunks_for_grouping(&self) -> Vec<(String, String)> {
         (0..self.pr.files.len())
@@ -201,35 +171,6 @@ impl ReviewState {
         self.verdicts
             .get(file)
             .and_then(|verdicts| verdicts.get(hunk))
-    }
-
-    /// The next unreviewed file after the selection in list order, wrapping around. Files inside
-    /// collapsed groups count too.
-    pub fn next_unreviewed_file(&self) -> Option<usize> {
-        let order = self.list_rows(false);
-        let kind = MarkKind::for_tab(self.tab);
-        let here = self
-            .rows()
-            .get(self.selected)
-            .and_then(|row| order.iter().position(|other| other == row))
-            .unwrap_or(0);
-        (1..=order.len())
-            .map(|step| order[(here + step) % order.len()])
-            .find_map(|row| match row {
-                Row::File(file) if !self.is_reviewed(file, kind) => Some(file),
-                _ => None,
-            })
-    }
-
-    /// Expands every group that hides `file` and returns its row.
-    pub fn reveal(&mut self, file: usize) -> Option<usize> {
-        let path = &self.pr.files[file].path;
-        for (group, members) in self.groups.iter().flatten().enumerate() {
-            if members.files.contains(path) {
-                self.collapsed.remove(&group);
-            }
-        }
-        self.rows().iter().position(|&row| row == Row::File(file))
     }
 
     pub fn hunks(&self, file: usize) -> &[Hunk] {
