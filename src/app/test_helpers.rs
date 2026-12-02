@@ -3,6 +3,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use crate::app::{App, Effect, PickerState, Screen};
 use crate::diff::FileContent;
 use crate::github::PullRequest;
+use crate::github::source::Source;
 use crate::github::{PrListing, PrSummary};
 use crate::grouping::Group;
 use crate::layout::{review_areas, screen_areas};
@@ -14,7 +15,11 @@ use crate::test_support::{
 use crate::worker::{HunkJob, WorkerMessage};
 
 pub(super) fn app(dir: &TempDir) -> App {
-    App::new(config(&[]), Store::new(dir.path().to_path_buf()))
+    App::new(config(&[]), Store::new(dir.path().to_path_buf()), true)
+}
+
+pub(super) fn app_without_gh(dir: &TempDir) -> App {
+    App::new(config(&[]), Store::new(dir.path().to_path_buf()), false)
 }
 
 pub(super) fn press(app: &mut App, code: KeyCode) -> Vec<Effect> {
@@ -23,6 +28,14 @@ pub(super) fn press(app: &mut App, code: KeyCode) -> Vec<Effect> {
 
 pub(super) fn press_with(app: &mut App, code: KeyCode, modifiers: KeyModifiers) -> Vec<Effect> {
     app.handle_key(KeyEvent::new(code, modifiers))
+}
+
+/// The sample PR as local changes in `/repo`, with `staged` paths fully staged.
+pub(super) fn local_changes(staged: &[&str]) -> PullRequest {
+    let mut changes = sample_pr();
+    changes.source = Source::Local("/repo".to_string());
+    changes.staged = Some(staged.iter().map(|path| (*path).to_string()).collect());
+    changes
 }
 
 pub(super) fn sample_pr() -> PullRequest {

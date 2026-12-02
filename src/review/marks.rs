@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use crate::diff::{FileContent, FileDiff, Hunk};
 use crate::hashing::sha256_hex;
 use crate::store::FileMarks;
@@ -24,7 +26,11 @@ impl ReviewState {
         (reviewed, files.len())
     }
 
+    /// In local changes, reviewed means fully staged, whatever the kind.
     pub fn is_reviewed(&self, file: usize, kind: MarkKind) -> bool {
+        if let Some(staged) = &self.pr.staged {
+            return staged.contains(&self.pr.files[file].path);
+        }
         let Some(marks) = self.marks.get(&self.pr.files[file].path) else {
             return false;
         };
@@ -35,14 +41,48 @@ impl ReviewState {
         mark.as_deref() == Some(self.file_hashes[file].as_str())
     }
 
+    /// Local changes only: some of the file's changes are staged and some not.
+    pub fn is_partly_staged(&self, file: usize) -> bool {
+        self.pr.partly_staged.contains(&self.pr.files[file].path)
+    }
+
+    /// Local changes only: git has the file in conflict.
+    pub fn is_conflicted(&self, file: usize) -> bool {
+        self.pr.conflicted.contains(&self.pr.files[file].path)
+    }
+
+    /// How many files a commit takes: the fully and the partly staged ones.
+    pub fn staged_file_count(&self) -> usize {
+        let fully = self.pr.staged.as_ref().map_or(0, HashSet::len);
+        fully + self.pr.partly_staged.len()
+    }
+
     /// Marks or unmarks the selected file, or every file of the selected group shown in this tab.
     pub fn toggle_selected(&mut self) {
-        let files = self.selected_files();
+        let (files, reviewed) = self.toggle_target();
         let kind = MarkKind::for_tab(self.tab);
-        let reviewed = !files.iter().all(|&file| self.is_reviewed(file, kind));
         for file in files {
             self.set_reviewed(file, kind, reviewed);
         }
+    }
+
+    /// The selected files, and whether toggling marks them reviewed (`true`) or unreviewed.
+    pub fn toggle_target(&self) -> (Vec<usize>, bool) {
+        let files = self.selected_files();
+        let kind = MarkKind::for_tab(self.tab);
+        let reviewed = !files.iter().all(|&file| self.is_reviewed(file, kind));
+        (files, reviewed)
+    }
+
+    /// Each file's path, followed by its old path when it was renamed.
+    pub fn file_paths(&self, files: &[usize]) -> Vec<String> {
+        let mut paths = Vec::new();
+        for &file in files {
+            let file = &self.pr.files[file];
+            paths.push(file.path.clone());
+            paths.extend(file.old_path.clone());
+        }
+        paths
     }
 
     fn set_reviewed(&mut self, file: usize, kind: MarkKind, reviewed: bool) {

@@ -16,13 +16,6 @@ pub enum Provider {
 }
 
 impl Provider {
-    pub fn toggled(self) -> Provider {
-        match self {
-            Provider::Local => Provider::Cloud,
-            Provider::Cloud => Provider::Local,
-        }
-    }
-
     pub fn label(self) -> &'static str {
         match self {
             Provider::Local => "local",
@@ -33,9 +26,11 @@ impl Provider {
 
 #[derive(Clone)]
 pub struct Config {
-    pub default_provider: Provider,
-    local_host: String,
-    cloud_host: String,
+    /// Which Ollama prv uses: `OLLAMA_DEFAULT`.
+    pub provider: Provider,
+    /// The host of that Ollama.
+    pub host: String,
+    /// The API key sent to Ollama: only the cloud gets one.
     pub api_key: String,
     pub model: String,
     pub thresholds: Thresholds,
@@ -58,11 +53,18 @@ impl Config {
                 .to_string()
         };
 
-        let default_provider = match value("OLLAMA_DEFAULT").map(|v| v.to_lowercase()) {
+        let provider = match value("OLLAMA_DEFAULT").map(|v| v.to_lowercase()) {
             None => Provider::Local,
             Some(v) if v == "local" => Provider::Local,
             Some(v) if v == "cloud" => Provider::Cloud,
             Some(v) => return Err(format!("OLLAMA_DEFAULT must be local or cloud, got {v:?}")),
+        };
+        let (host, api_key) = match provider {
+            Provider::Local => (host("OLLAMA_LOCAL_HOST", DEFAULT_LOCAL_HOST), String::new()),
+            Provider::Cloud => (
+                host("OLLAMA_CLOUD_HOST", DEFAULT_CLOUD_HOST),
+                value("OLLAMA_API_KEY").unwrap_or_default(),
+            ),
         };
         let defaults = Thresholds::default();
         let noop = match value("NOOP_THRESHOLD") {
@@ -122,10 +124,9 @@ impl Config {
         };
 
         Ok(Config {
-            default_provider,
-            local_host: host("OLLAMA_LOCAL_HOST", DEFAULT_LOCAL_HOST),
-            cloud_host: host("OLLAMA_CLOUD_HOST", DEFAULT_CLOUD_HOST),
-            api_key: value("OLLAMA_API_KEY").unwrap_or_default(),
+            provider,
+            host,
+            api_key,
             model: value("OLLAMA_MODEL").unwrap_or_else(|| DEFAULT_MODEL.to_string()),
             thresholds,
             grouping,
@@ -151,21 +152,6 @@ impl Config {
                 .filter(|value| !value.trim().is_empty())
                 .or_else(|| user_vars.get(key).cloned())
         })
-    }
-
-    /// The API key to send to `provider`: only the cloud gets it.
-    pub fn api_key_for(&self, provider: Provider) -> &str {
-        match provider {
-            Provider::Local => "",
-            Provider::Cloud => &self.api_key,
-        }
-    }
-
-    pub fn host(&self, provider: Provider) -> &str {
-        match provider {
-            Provider::Local => &self.local_host,
-            Provider::Cloud => &self.cloud_host,
-        }
     }
 }
 
@@ -205,9 +191,8 @@ impl std::fmt::Debug for Config {
             "set"
         };
         f.debug_struct("Config")
-            .field("default_provider", &self.default_provider)
-            .field("local_host", &self.local_host)
-            .field("cloud_host", &self.cloud_host)
+            .field("provider", &self.provider)
+            .field("host", &self.host)
             .field("api_key", &api_key)
             .field("model", &self.model)
             .field("thresholds", &self.thresholds)

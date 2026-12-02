@@ -1,16 +1,14 @@
-use super::*;
-use crate::github::PullRequest;
-
 use ratatui::crossterm::event::KeyCode;
 
 use crate::app::test_helpers::{
-    app, check, listing, loaded, open, picker, picker_selected, press, review, review_mut,
-    sample_pr,
+    app, check, listing, loaded, local_changes, open, picker, picker_selected, press, review,
+    review_mut, sample_pr,
 };
 use crate::app::{App, Effect, Focus, Loading, Screen};
 use crate::config::Provider;
 use crate::diff::FileContent;
-use crate::github::{PrArg, PrListing, Source};
+use crate::github::PrListing;
+use crate::github::source::{PrArg, Source};
 use crate::review::Tab;
 use crate::store::{CachedCheck, ClefCache, Store};
 use crate::test_support::{TempDir, config, file, pr_ref, pull_request, summary};
@@ -32,10 +30,11 @@ fn new_app_uses_the_config_and_saved_cache() {
     let app = App::new(
         config(&[("OLLAMA_DEFAULT", "cloud"), ("OLLAMA_MODEL", "m")]),
         store,
+        true,
     );
     assert!(matches!(app.screen, Screen::Loading(_)));
     assert_eq!(app.focus, Focus::Files);
-    assert_eq!(app.provider, Provider::Cloud);
+    assert_eq!(app.provider(), Provider::Cloud);
     assert_eq!(app.model(), "m");
     assert_eq!(app.cache.len(), 1);
 }
@@ -87,7 +86,10 @@ fn no_listed_prs_says_so() {
     let mut app = app(&dir);
     app.handle_message(WorkerMessage::PrList(Ok(listing(Vec::new()))));
     assert!(matches!(app.screen, Screen::Picker(_)));
-    assert_eq!(app.status, NO_PRS);
+    assert_eq!(
+        app.status,
+        "No open PRs where your review is requested or that you authored"
+    );
 }
 
 #[test]
@@ -127,7 +129,7 @@ fn failing_to_save_marks_shows_the_error() {
     let dir = TempDir::new();
     let blocker = dir.path().join("file");
     std::fs::write(&blocker, "").unwrap();
-    let mut app = App::new(config(&[]), Store::new(blocker));
+    let mut app = App::new(config(&[]), Store::new(blocker), true);
     open(&mut app);
     press(&mut app, KeyCode::Char(' '));
     assert!(app.status.starts_with("cannot write"), "{}", app.status);
@@ -148,7 +150,7 @@ fn failing_to_save_the_cache_shows_the_error() {
     let dir = TempDir::new();
     let blocker = dir.path().join("file");
     std::fs::write(&blocker, "").unwrap();
-    let mut app = App::new(config(&[]), Store::new(blocker));
+    let mut app = App::new(config(&[]), Store::new(blocker), true);
     app.shutdown();
     assert!(app.status.starts_with("cannot write"), "{}", app.status);
 }
@@ -299,12 +301,6 @@ fn a_full_search_says_the_list_may_be_cut() {
     );
 }
 
-fn local_changes(root: &str) -> PullRequest {
-    let mut changes = sample_pr();
-    changes.source = Source::Local(root.to_string());
-    changes
-}
-
 #[test]
 fn starting_with_a_dot_reads_local_changes() {
     let dir = TempDir::new();
@@ -321,22 +317,10 @@ fn starting_with_a_dot_reads_local_changes() {
 }
 
 #[test]
-fn local_marks_are_kept_per_repository() {
-    let dir = TempDir::new();
-    let mut app = app(&dir);
-    app.handle_message(loaded(&app, Ok(local_changes("/home/me/prv"))));
-    press(&mut app, KeyCode::Down);
-    press(&mut app, KeyCode::Char(' '));
-    let store = Store::new(dir.path().into());
-    assert_eq!(store.load_marks("local:/home/me/prv").len(), 1);
-    assert_eq!(store.load_marks(&pr_ref().key()).len(), 0);
-}
-
-#[test]
 fn a_notice_is_shown_when_the_review_opens() {
     let dir = TempDir::new();
     let mut app = app(&dir);
-    let mut changes = local_changes("/repo");
+    let mut changes = local_changes(&[]);
     changes.notice = Some("Untracked files listed without their content: 3".to_string());
     app.handle_message(loaded(&app, Ok(changes)));
     assert_eq!(

@@ -11,12 +11,14 @@ use crate::review::{ReviewState, Tab};
 mod diff;
 mod file_list;
 mod help;
+mod prompt;
 #[cfg(test)]
 mod test_helpers;
 
 use diff::draw_diff;
 use file_list::draw_file_list;
-use help::{draw_help, key_hints};
+use help::{draw_help, esc_hint, key_hints};
+use prompt::{draw_approve_prompt, draw_commit_prompt};
 
 pub fn draw(frame: &mut Frame, app: &App) {
     let areas = screen_areas(frame.area());
@@ -34,7 +36,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
         Screen::Failed(error) => {
             let mut text = Text::from(error.as_str()).red();
             text.push_line("");
-            text.push_line("esc: back to the PR list  q: quit");
+            text.push_line(format!("{}  q: quit", esc_hint(app)));
             frame.render_widget(Paragraph::new(text), body);
         }
         Screen::Picker(picker) => draw_picker(frame, body, picker),
@@ -44,6 +46,16 @@ pub fn draw(frame: &mut Frame, app: &App) {
     frame.render_widget(Paragraph::new(key_hints(app)).dark_gray(), hints);
     if app.help_open {
         draw_help(frame, frame.area(), app);
+    }
+    if let Some(message) = &app.commit_message {
+        let staged_files = match &app.screen {
+            Screen::Review(state) => state.staged_file_count(),
+            _ => 0,
+        };
+        draw_commit_prompt(frame, frame.area(), message, staged_files);
+    }
+    if let Some(pr) = &app.approve_prompt {
+        draw_approve_prompt(frame, frame.area(), pr);
     }
 }
 
@@ -57,7 +69,7 @@ fn header_line(app: &App) -> Line<'static> {
 
 /// Which Ollama is used, shown on the right of the header so a long title cannot hide it.
 fn provider_label(app: &App) -> String {
-    format!(" [{}: {}]", app.provider.label(), app.model())
+    format!(" [{}: {}]", app.provider().label(), app.model())
 }
 
 fn status_text(app: &App) -> String {
@@ -73,6 +85,9 @@ fn status_text(app: &App) -> String {
     }
     if !app.status.is_empty() {
         parts.push(app.status.clone());
+    }
+    if !app.gh_installed {
+        parts.push("Install gh for the full feature set".into());
     }
     parts.join("  ")
 }

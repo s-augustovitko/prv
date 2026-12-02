@@ -9,7 +9,7 @@ use crate::app::test_helpers::{
 };
 use crate::app::{App, Effect, Screen};
 use crate::diff::FileContent;
-use crate::github::Source;
+use crate::github::source::Source;
 use crate::review::Row;
 use crate::store::Store;
 use crate::test_support::{TempDir, config, file_with_hunks, group, hunk, pr_ref, pull_request};
@@ -149,7 +149,7 @@ fn failing_to_save_groups_still_shows_them() {
     let dir = TempDir::new();
     let blocker = dir.path().join("file");
     std::fs::write(&blocker, "").unwrap();
-    let mut app = App::new(config(&[]), Store::new(blocker));
+    let mut app = App::new(config(&[]), Store::new(blocker), true);
     open(&mut app);
     press(&mut app, KeyCode::Char('g'));
     app.handle_message(grouped(&app, Ok(groups_reply())));

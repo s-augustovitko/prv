@@ -1,4 +1,5 @@
 use super::*;
+use crate::local::actions::GitAction;
 use crate::test_support::{FakeRunner, TempDir};
 use crate::worker::HunkJob;
 
@@ -17,7 +18,7 @@ impl Setup {
     fn new(replies: Vec<Result<&str, &str>>) -> Setup {
         let dir = TempDir::new();
         let config = test_support::config(&[]);
-        let app = App::new(config.clone(), Store::new(dir.path().into()));
+        let app = App::new(config.clone(), Store::new(dir.path().into()), true);
         let (tx, rx) = mpsc::channel();
         Setup {
             _dir: dir,
@@ -31,7 +32,9 @@ impl Setup {
 
     fn execute_all(&self, effects: Vec<Effect>) -> bool {
         let runner: Arc<dyn CommandRunner> = Arc::clone(&self.runner) as Arc<dyn CommandRunner>;
-        execute_all(effects, &self.app, &self.config, &runner, &self.tx)
+        effects
+            .into_iter()
+            .all(|effect| execute(effect, &self.app, &self.config, &runner, &self.tx))
     }
 
     fn message(&self) -> WorkerMessage {
@@ -125,10 +128,7 @@ fn check_hunks_asks_the_configured_host() {
         hunk_text: "@@".to_string(),
         cache_key: "key".to_string(),
     };
-    let effect = Effect::CheckHunks {
-        provider: setup.config.default_provider,
-        jobs: vec![job],
-    };
+    let effect = Effect::CheckHunks { jobs: vec![job] };
     assert!(setup.execute_all(vec![effect]));
     match setup.message() {
         WorkerMessage::HunkChecked {
@@ -164,4 +164,57 @@ fn local_changes_are_read_with_git() {
         WorkerMessage::PrLoaded { result: Err(e), .. } if e == "fatal: not a git repository"
     ));
     assert_eq!(setup.runner.args()[0], ["rev-parse", "--show-toplevel"]);
+}
+
+fn git_effect(action: GitAction) -> Effect {
+    Effect::Git {
+        root: "/repo".to_string(),
+        action,
+    }
+}
+
+#[test]
+fn git_actions_report_back() {
+    let setup = Setup::new(vec![Ok(""), Err("fatal: index.lock exists")]);
+    let effect = git_effect(GitAction::Stage(vec!["a.rs".to_string()]));
+    assert!(setup.execute_all(vec![effect]));
+    assert!(
+        matches!(setup.message(), WorkerMessage::ActionDone(Err(e)) if e == "fatal: index.lock exists")
+    );
+    assert_eq!(setup.runner.args()[1][..3], ["-C", "/repo", "update-index"]);
+}
+
+#[test]
+fn commit_pull_and_push_run_in_the_terminal() {
+    for action in [
+        GitAction::Commit("Fix".to_string()),
+        GitAction::Pull,
+        GitAction::Push,
+    ] {
+        let effect = git_effect(action.clone());
+        assert_eq!(git_for_the_terminal(&effect), Some(("/repo", &action)));
+    }
+}
+
+#[test]
+fn staging_and_other_effects_run_in_the_background() {
+    let paths = vec!["a.rs".to_string()];
+    assert_eq!(
+        git_for_the_terminal(&git_effect(GitAction::Stage(paths.clone()))),
+        None
+    );
+    assert_eq!(
+        git_for_the_terminal(&git_effect(GitAction::Unstage(paths))),
+        None
+    );
+    assert_eq!(git_for_the_terminal(&Effect::Quit), None);
+}
+
+#[test]
+fn approve_reports_back() {
+    let setup = Setup::new(vec![Ok("")]);
+    assert!(setup.execute_all(vec![Effect::Approve(test_support::pr_ref())]));
+    assert!(
+        matches!(setup.message(), WorkerMessage::ActionDone(Ok(text)) if text == "Approved owner/repo #7")
+    );
 }

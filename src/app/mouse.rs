@@ -1,8 +1,10 @@
+use std::time::{Duration, Instant};
+
 use ratatui::layout::Position;
 
-use crate::github::PrArg;
+use crate::github::source::PrArg;
 use crate::layout::{inside_border, review_areas, screen_areas};
-use crate::review::Tab;
+use crate::review::{Row, Tab};
 
 use super::navigation::{Move, move_in_review, moved, select_row, show_tab};
 use super::screen::{Effect, Screen};
@@ -10,14 +12,24 @@ use super::{App, Focus};
 
 const WHEEL_LINES: isize = 3;
 
+/// Two clicks on the same file row within this time toggle the file, like space.
+const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+
 impl App {
-    /// A left click: opens a PR in the picker; in a review it switches tab, focuses the file list
-    /// (selecting the clicked row, or collapsing it when already selected) or focuses the diff.
-    pub(super) fn click(&mut self, column: u16, row: u16) -> Vec<Effect> {
-        self.status.clear();
-        if self.help_open {
+    /// Whether help, the commit popup or the approve confirm covers the screen.
+    fn popup_open(&self) -> bool {
+        self.help_open || self.commit_message.is_some() || self.approve_prompt.is_some()
+    }
+
+    /// A left click at `now`: opens a PR in the picker; in a review it switches tab, focuses the
+    /// file list (selecting the clicked row, collapsing it when already selected, or toggling a
+    /// file clicked twice within `DOUBLE_CLICK`) or focuses the diff.
+    pub(super) fn click(&mut self, column: u16, row: u16, now: Instant) -> Vec<Effect> {
+        if self.popup_open() {
             return Vec::new();
         }
+        self.status.clear();
+        let last_click = self.last_click.take();
         let click = Position::new(column, row);
         let body = screen_areas(self.size).body;
         match &mut self.screen {
@@ -43,13 +55,23 @@ impl App {
                     show_tab(state, Tab::ALL[tab]);
                 } else if areas.list.contains(click) {
                     self.focus = Focus::Files;
-                    if list_rows.contains(click) {
-                        let clicked = state.list_offset + usize::from(row - list_rows.y);
+                    let rows = state.rows();
+                    let clicked = state.list_offset + usize::from(row.saturating_sub(list_rows.y));
+                    if list_rows.contains(click) && clicked < rows.len() {
+                        let clicked_row = rows[clicked].clone();
+                        let double_click = last_click.is_some_and(|(time, last_row)| {
+                            last_row == clicked_row && now.duration_since(time) <= DOUBLE_CLICK
+                        });
+                        let on_file = matches!(clicked_row, Row::File(_));
+                        if clicked == state.selected && on_file && double_click {
+                            return self.toggle_mark();
+                        }
                         if clicked == state.selected {
                             state.toggle_collapsed();
-                        } else if clicked < state.rows().len() {
+                        } else {
                             select_row(state, clicked);
                         }
+                        self.last_click = Some((now, clicked_row));
                     }
                 } else if areas.diff.contains(click) {
                     self.focus = Focus::Diff;
@@ -63,7 +85,7 @@ impl App {
     /// The mouse wheel: moves the selection over a list, or scrolls the diff `WHEEL_LINES` at a
     /// time. `delta` is 1 for down and -1 for up.
     pub(super) fn wheel(&mut self, column: u16, row: u16, delta: isize) {
-        if self.help_open {
+        if self.popup_open() {
             return;
         }
         let wheel = Position::new(column, row);

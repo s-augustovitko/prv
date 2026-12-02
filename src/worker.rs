@@ -39,6 +39,8 @@ pub enum WorkerMessage {
         result: Result<Vec<Group>, String>,
     },
     BrowserOpened(Result<(), String>),
+    /// A git command or an approval finished; `Ok` is the text for the status bar.
+    ActionDone(Result<String, String>),
 }
 
 /// Clef checks allowed to run at once against one host across every batch, so a refresh while

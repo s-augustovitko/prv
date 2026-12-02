@@ -23,12 +23,6 @@ fn found(number: u64, title: &str, author: &str) -> PrSummary {
 }
 
 #[test]
-fn pr_ref_has_a_key_and_url() {
-    assert_eq!(pr_ref().key(), "owner/repo#7");
-    assert_eq!(pr_ref().url(), "https://github.com/owner/repo/pull/7");
-}
-
-#[test]
 fn positive_number_is_a_pr_number() {
     assert_eq!(parse_pr_arg("42"), Ok(PrArg::Number(42)));
     assert_eq!(parse_pr_arg(" 42 "), Ok(PrArg::Number(42)));
@@ -265,26 +259,6 @@ fn failed_fallback_reports_the_diff_error() {
 }
 
 #[test]
-fn open_in_browser_runs_gh_pr_view_web() {
-    let runner = FakeRunner::new(vec![Ok("")]);
-    assert_eq!(open_in_browser(&runner, &pr_ref()), Ok(()));
-    assert_eq!(
-        runner.args()[0],
-        [
-            "pr",
-            "view",
-            "https://github.com/owner/repo/pull/7",
-            "--web"
-        ]
-    );
-    let runner = FakeRunner::new(vec![Err("no browser")]);
-    assert_eq!(
-        open_in_browser(&runner, &pr_ref()),
-        Err("no browser".to_string())
-    );
-}
-
-#[test]
 fn a_search_returning_the_limit_may_have_more() {
     let item = |number: usize| {
         format!(
@@ -359,16 +333,4 @@ fn local_changes_are_not_fetched_from_github() {
         fetch_pull_request(&runner, &PrArg::Local).unwrap_err(),
         "`.` means local changes, not a GitHub PR"
     );
-}
-
-#[test]
-fn sources_have_a_key_a_label_and_a_way_back() {
-    let pr = Source::Pr(pr_ref());
-    assert_eq!(pr.key(), "owner/repo#7");
-    assert_eq!(pr.label(), "owner/repo #7");
-    assert_eq!(pr.arg(), PrArg::Url(pr_ref()));
-    let local = Source::Local("/home/me/prv".to_string());
-    assert_eq!(local.key(), "local:/home/me/prv");
-    assert_eq!(local.label(), "/home/me/prv");
-    assert_eq!(local.arg(), PrArg::Local);
 }

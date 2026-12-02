@@ -4,8 +4,13 @@ use std::io::Read;
 use std::path::Path;
 
 use crate::diff::{BLOB_ID_LENGTH, FileContent, FileDiff, Hunk, parse_unified_diff};
-use crate::github::{PullRequest, Source};
+use crate::github::PullRequest;
+use crate::github::source::Source;
 use crate::runner::CommandRunner;
+use staged::{fully_staged, index_only_changes, partly_staged, unmerged_paths};
+
+pub mod actions;
+mod staged;
 
 const LOCAL_TITLE: &str = "Uncommitted changes";
 /// An untracked file bigger than this is listed but not shown.
@@ -67,8 +72,21 @@ pub fn fetch_local_changes(
         &root,
         &["ls-files", "--others", "--exclude-standard", "-z"],
     )?;
-    let all_untracked: Vec<&str> = listing
-        .split('\0')
+    let unstaged_listing = git(
+        runner,
+        &root,
+        &["diff", "--name-only", "-z", "--no-renames"],
+    )?;
+    let staged_listing = git(
+        runner,
+        &root,
+        &["diff", "--cached", "--name-only", "-z", "--no-renames"],
+    )?;
+    let conflicted = unmerged_paths(runner, &root);
+    let unstaged: HashSet<&str> = nul_separated(&unstaged_listing).collect();
+    // Git lists a nested repository as a folder, with a trailing `/`.
+    let all_untracked: Vec<&str> = nul_separated(&listing)
+        .map(|path| path.trim_end_matches('/'))
         .filter(|path| !path.is_empty())
         .collect();
     let unlisted = all_untracked.len().saturating_sub(limits.listed);
@@ -80,6 +98,15 @@ pub fn fetch_local_changes(
         .into_iter()
         .filter(|file| !untracked_paths.contains(file.path.as_str()))
         .collect();
+    let staged = fully_staged(&files, &unstaged);
+    files.extend(index_only_changes(&files, &unstaged));
+    let staged_paths: HashSet<&str> = nul_separated(&staged_listing).collect();
+    let mut partly_staged = partly_staged(&files, &staged_paths, &unstaged);
+    // Git lists a conflict as staged and unstaged, but nothing of it is ready yet.
+    partly_staged.retain(|path| !conflicted.contains(path));
+    // Its staged deletion is hidden, but a commit takes it.
+    let removed_from_index = untracked.iter().filter(|path| staged_paths.contains(*path));
+    partly_staged.extend(removed_from_index.map(|path| (*path).to_string()));
     let (untracked_files, unread) = untracked_files(runner, &root, untracked, limits);
     files.extend(untracked_files);
     let notice = untracked_notice(unread, unlisted);
@@ -88,6 +115,9 @@ pub fn fetch_local_changes(
         title: LOCAL_TITLE.to_string(),
         files,
         notice,
+        staged: Some(staged),
+        partly_staged,
+        conflicted,
     })
 }
 
@@ -112,16 +142,35 @@ fn untracked_count(count: usize) -> String {
 
 /// Runs git inside `root`, so paths are relative to the repository's top-level folder.
 fn git(runner: &dyn CommandRunner, root: &str, args: &[&str]) -> Result<String, String> {
+    git_with_stdin(runner, root, args, None)
+}
+
+fn git_with_stdin(
+    runner: &dyn CommandRunner,
+    root: &str,
+    args: &[&str],
+    stdin: Option<&str>,
+) -> Result<String, String> {
     let args: Vec<&str> = ["-C", root]
         .into_iter()
         .chain(args.iter().copied())
         .collect();
-    runner.run("git", &args, None)
+    runner.run("git", &args, stdin)
+}
+
+/// Whether git knows the ref `name`, like `HEAD` or `MERGE_HEAD`.
+fn ref_exists(runner: &dyn CommandRunner, root: &str, name: &str) -> bool {
+    git(runner, root, &["rev-parse", "--verify", "--quiet", name]).is_ok()
+}
+
+/// The entries of a `-z` listing, without empty ones.
+fn nul_separated(listing: &str) -> impl Iterator<Item = &str> {
+    listing.split('\0').filter(|entry| !entry.is_empty())
 }
 
 /// `HEAD`, or git's empty tree in a repository without commits, so every file shows as added.
 fn base_commit(runner: &dyn CommandRunner, root: &str) -> Result<String, String> {
-    if git(runner, root, &["rev-parse", "--verify", "--quiet", "HEAD"]).is_ok() {
+    if ref_exists(runner, root, "HEAD") {
         return Ok("HEAD".to_string());
     }
     let empty_tree = git(runner, root, &["hash-object", "-t", "tree", "/dev/null"])?;

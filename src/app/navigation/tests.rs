@@ -10,7 +10,7 @@ use crate::app::test_helpers::{
 };
 use crate::app::{Effect, Focus};
 use crate::diff::FileContent;
-use crate::github::PrArg;
+use crate::github::source::PrArg;
 use crate::review::{Row, Tab};
 use crate::test_support::{TempDir, file, file_with_hunks, group, hunk, pr_ref, pull_request};
 

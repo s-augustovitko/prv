@@ -8,7 +8,13 @@ use crate::app::{App, Focus, Loading, Screen};
 
 use super::panel;
 
+/// Whether the app shows a review of local changes.
+fn reviewing_local(app: &App) -> bool {
+    matches!(&app.screen, Screen::Review(state) if state.pr().source.is_local())
+}
+
 fn help_entries(app: &App) -> Vec<(&'static str, &'static str)> {
+    let local = reviewing_local(app);
     let mut entries = match &app.screen {
         Screen::Review(_) => {
             let files = app.focus == Focus::Files;
@@ -40,19 +46,37 @@ fn help_entries(app: &App) -> Vec<(&'static str, &'static str)> {
                     },
                 ),
                 ("< / >", "scroll diff left / right"),
-                ("space", "mark file, folder or group reviewed / unreviewed"),
-                ("g", "group files with AI / ungroup"),
-                ("G", "ask the AI to group files again"),
+                (
+                    "space",
+                    if local {
+                        "stage / unstage file, folder or group"
+                    } else {
+                        "mark file, folder or group reviewed / unreviewed"
+                    },
+                ),
+                ("g / G", "group files with AI / ungroup, or group again"),
                 ("Enter", "collapse / expand folder or group"),
-                ("u", "next unreviewed file"),
+                (
+                    "u",
+                    if local {
+                        "next unstaged file"
+                    } else {
+                        "next unreviewed file"
+                    },
+                ),
                 ("/", "search the diff"),
                 ("n / N", "next / previous match"),
                 ("r", "refresh the PR or local changes"),
-                ("o", "open the PR in the browser (PRs only)"),
-                ("Esc", "clear the search, or back to the PR list"),
-                ("c", "switch local / cloud"),
+                (
+                    "Esc",
+                    if app.gh_installed {
+                        "clear the search, or back to the PR list"
+                    } else {
+                        "clear the search, or quit"
+                    },
+                ),
                 ("R", "check unchecked hunks again"),
-                ("click", "tab, row or panel; again: fold folder or group"),
+                ("click", "tab/row/panel; again: fold; double: toggle file"),
                 ("wheel", "move in the list, scroll the diff"),
             ]
         }
@@ -64,11 +88,28 @@ fn help_entries(app: &App) -> Vec<(&'static str, &'static str)> {
         ],
         Screen::Loading(_) | Screen::Failed(_) => Vec::new(),
     };
+    if local {
+        entries.extend([
+            ("C", "commit the staged files"),
+            ("p / P", "git pull / git push"),
+        ]);
+    } else if matches!(app.screen, Screen::Review(_)) {
+        entries.push(("o", "open the PR in the browser"));
+        if app.gh_installed {
+            entries.push(("A", "approve the PR"));
+        }
+    }
     entries.extend([("? / Esc", "open / close this help"), ("q", "quit")]);
     entries
 }
 
 pub(super) fn key_hints(app: &App) -> String {
+    if app.commit_message.is_some() {
+        return "type the message  enter: commit  esc: cancel".into();
+    }
+    if app.approve_prompt.is_some() {
+        return "y: approve  any other key: cancel".into();
+    }
     if app.help_open {
         return "?/Esc: close help".into();
     }
@@ -79,6 +120,9 @@ pub(super) fn key_hints(app: &App) -> String {
         (Screen::Picker(picker), _) if picker.filtering => {
             return "type to filter  enter: open  esc: clear".into();
         }
+        (Screen::Review(_), Focus::Files) if reviewing_local(app) => {
+            "space: stage  C: commit  p/P: pull/push  u: next  l: diff  "
+        }
         (Screen::Review(_), Focus::Files) => {
             "j/k: move  space: mark  u: next  tab: tabs  l: diff  g: group  "
         }
@@ -87,11 +131,20 @@ pub(super) fn key_hints(app: &App) -> String {
         }
         (Screen::Picker(_), _) => "j/k: move  enter: open  /: filter  ",
         (Screen::Failed(_) | Screen::Loading(Loading::Pr | Loading::Local), _) => {
-            "esc: back to the PR list  "
+            return format!("{}  ?: help  q: quit", esc_hint(app));
         }
         (Screen::Loading(Loading::PrList), _) => "",
     };
     format!("{hints}?: help  q: quit")
+}
+
+/// Where Esc goes from an error or a loading PR: the PR list, or out of prv without gh.
+pub(super) fn esc_hint(app: &App) -> &'static str {
+    if app.gh_installed {
+        "esc: back to the PR list"
+    } else {
+        "esc: quit"
+    }
 }
 
 pub(super) fn draw_help(frame: &mut Frame, area: Rect, app: &App) {

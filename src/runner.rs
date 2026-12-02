@@ -1,9 +1,12 @@
 use std::io::{Read, Write};
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
+
+use signal_hook::consts::SIGINT;
 
 /// How long `gh`, `git` and `claude` may run before they are stopped.
 pub const COMMAND_TIMEOUT: Duration = Duration::from_secs(180);
@@ -21,8 +24,9 @@ pub trait CommandRunner: Send + Sync {
 }
 
 pub struct SystemRunner {
-    /// A program still running after this long is killed.
-    timeout: Duration,
+    /// A program still running after this long is killed. `None` is for programs on the
+    /// terminal, which may ask the user something and take any time.
+    timeout: Option<Duration>,
     /// Programs started and not finished yet, so `stop_all` can kill them.
     running: Mutex<Vec<Arc<Mutex<Child>>>>,
     /// Set by `stop_all`: no program starts after it.
@@ -31,6 +35,15 @@ pub struct SystemRunner {
 
 impl SystemRunner {
     pub fn new(timeout: Duration) -> SystemRunner {
+        SystemRunner::with_timeout(Some(timeout))
+    }
+
+    /// For a program the user answers on the terminal, like a git push asking for a passphrase.
+    pub fn on_the_terminal() -> SystemRunner {
+        SystemRunner::with_timeout(None)
+    }
+
+    fn with_timeout(timeout: Option<Duration>) -> SystemRunner {
         SystemRunner {
             timeout,
             running: Mutex::new(Vec::new()),
@@ -53,7 +66,7 @@ impl SystemRunner {
         program: &str,
         child: &Mutex<Child>,
     ) -> Result<std::process::ExitStatus, String> {
-        let deadline = Instant::now() + self.timeout;
+        let start = Instant::now();
         loop {
             if let Some(status) = locked(child)
                 .try_wait()
@@ -61,7 +74,9 @@ impl SystemRunner {
             {
                 return Ok(status);
             }
-            if Instant::now() >= deadline {
+            if let Some(timeout) = self.timeout
+                && start.elapsed() >= timeout
+            {
                 let _ = locked(child).kill();
                 // Polled without holding the lock, so `stop_all` never waits on a child that
                 // does not die.
@@ -70,10 +85,7 @@ impl SystemRunner {
                 {
                     thread::sleep(POLL_INTERVAL);
                 }
-                return Err(format!(
-                    "`{program}` did not finish within {:?}",
-                    self.timeout
-                ));
+                return Err(format!("`{program}` did not finish within {timeout:?}"));
             }
             thread::sleep(POLL_INTERVAL);
         }
@@ -87,7 +99,9 @@ impl CommandRunner for SystemRunner {
         }
         let not_runnable =
             |e: std::io::Error| format!("`{program}` not found or not runnable: {e}");
-        let mut child = Command::new(program)
+        let on_the_terminal = self.timeout.is_none();
+        let mut command = Command::new(program);
+        command
             .args(args)
             .stdin(if stdin.is_some() {
                 Stdio::piped()
@@ -95,9 +109,13 @@ impl CommandRunner for SystemRunner {
                 Stdio::null()
             })
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(not_runnable)?;
+            .stderr(Stdio::piped());
+        if !on_the_terminal {
+            // Its own process group, so Ctrl-C at a prompt of a program on the terminal does
+            // not stop it too.
+            command.process_group(0);
+        }
+        let mut child = command.spawn().map_err(not_runnable)?;
         if let (Some(input), Some(mut pipe)) = (stdin, child.stdin.take()) {
             let input = input.to_string();
             // On its own thread so a child that never reads cannot outlast the timeout. A child
@@ -128,6 +146,9 @@ impl CommandRunner for SystemRunner {
         let stdout = Output::text(stdout.as_ref());
         if status.success() {
             return Ok(stdout);
+        }
+        if status.signal() == Some(SIGINT) {
+            return Err(format!("`{program}` was cancelled"));
         }
         Err([Output::text(stderr.as_ref()), stdout]
             .into_iter()

@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use super::*;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier};
@@ -7,7 +9,7 @@ use crate::layout::{review_areas, screen_areas};
 use crate::review::{Row, Tab, TreeRow};
 use crate::test_support::{TempDir, group};
 use crate::ui::test_helpers::{
-    app, draw_app, grouped, review_state_ref, review_state_with, reviewing, state_mut,
+    app, draw_app, grouped, local_review, review_state_ref, review_state_with, reviewing, state_mut,
 };
 use crate::verdict::Verdict;
 
@@ -304,4 +306,34 @@ fn a_merged_folder_points_right_when_a_folder_it_stands_for_is_collapsed() {
     let text = draw_app(&app(&dir, Screen::Review(Box::new(state))), 100, 12).text();
     assert!(text.contains("│▶ [ ] src/app  0/2 "), "{text}");
     assert!(!text.contains("│    [ ] a.rs"), "the list hides it: {text}");
+}
+
+#[test]
+fn local_files_show_staged_partly_staged_and_unstaged_checkboxes() {
+    let dir = TempDir::new();
+    let app = local_review(&dir, |pr| {
+        pr.partly_staged = HashSet::from(["logo.png".to_string()]);
+    });
+    let text = draw_app(&app, 100, 12).text();
+    assert!(text.contains("│    [x] a.rs"), "{text}");
+    assert!(text.contains("│    [ ] ? b.rs"), "{text}");
+    assert!(text.contains("│[~] logo.png"), "{text}");
+    assert!(
+        text.contains("│▼ [ ] src  1/2 "),
+        "folders keep their checkbox: {text}"
+    );
+}
+
+#[test]
+fn a_conflicted_file_shows_a_red_mark_instead_of_the_unchecked_one() {
+    let dir = TempDir::new();
+    let app = local_review(&dir, |pr| {
+        pr.conflicted = HashSet::from(["src/b.rs".to_string(), "logo.png".to_string()]);
+    });
+    let screenshot = draw_app(&app, 100, 12);
+    let text = screenshot.text();
+    assert!(text.contains("│    [ ] ! b.rs"), "{text}");
+    assert!(text.contains("│[ ] ! logo.png"), "{text}");
+    assert!(!text.contains("? b.rs"), "{text}");
+    assert_eq!(screenshot.style_of("! b.rs").fg, Some(Color::Red));
 }

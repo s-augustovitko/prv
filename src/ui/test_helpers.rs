@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
@@ -7,6 +9,7 @@ use ratatui::text::Line;
 use crate::app::{App, Screen};
 use crate::diff::FileContent;
 use crate::github::PullRequest;
+use crate::github::source::Source;
 use crate::review::ReviewState;
 use crate::store::{Marks, Store};
 use crate::test_support::{TempDir, config, file, file_with_hunks, group, hunk, pull_request};
@@ -46,9 +49,20 @@ pub(super) fn draw_app(app: &App, width: u16, height: u16) -> Screenshot {
 }
 
 pub(super) fn app(dir: &TempDir, screen: Screen) -> App {
-    let mut app = App::new(config(&[]), Store::new(dir.path().into()));
+    let mut app = App::new(config(&[]), Store::new(dir.path().into()), true);
     app.screen = screen;
     app
+}
+
+/// The sample review as local changes with `src/a.rs` staged, with `change` applied to its PR
+/// first.
+pub(super) fn local_review(dir: &TempDir, change: impl FnOnce(&mut PullRequest)) -> App {
+    let state = review_state_with(|pr| {
+        pr.source = Source::Local("/repo".to_string());
+        pr.staged = Some(HashSet::from(["src/a.rs".to_string()]));
+        change(pr);
+    });
+    app(dir, Screen::Review(Box::new(state)))
 }
 
 pub(super) fn review_state() -> ReviewState {

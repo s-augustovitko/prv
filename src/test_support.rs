@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
@@ -9,7 +9,8 @@ use std::thread;
 
 use crate::config::Config;
 use crate::diff::{FileContent, FileDiff, Hunk};
-use crate::github::{PrRef, PrSummary, PullRequest, Source};
+use crate::github::source::{PrRef, Source};
+use crate::github::{PrSummary, PullRequest};
 use crate::grouping::Group;
 use crate::runner::CommandRunner;
 
@@ -123,6 +124,9 @@ pub fn pull_request(files: Vec<FileDiff>) -> PullRequest {
         title: "Add feature".to_string(),
         files,
         notice: None,
+        staged: None,
+        partly_staged: HashSet::new(),
+        conflicted: HashSet::new(),
     }
 }
 

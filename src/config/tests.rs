@@ -2,9 +2,7 @@ use super::*;
 use crate::test_support::{TempDir, vars};
 
 #[test]
-fn provider_toggles_and_has_a_label() {
-    assert_eq!(Provider::Local.toggled(), Provider::Cloud);
-    assert_eq!(Provider::Cloud.toggled(), Provider::Local);
+fn provider_has_a_label() {
     assert_eq!(Provider::Local.label(), "local");
     assert_eq!(Provider::Cloud.label(), "cloud");
 }
@@ -12,9 +10,10 @@ fn provider_toggles_and_has_a_label() {
 #[test]
 fn missing_vars_use_defaults() {
     let config = Config::from_vars(|_| None).unwrap();
-    assert_eq!(config.default_provider, Provider::Local);
-    assert_eq!(config.host(Provider::Local), DEFAULT_LOCAL_HOST);
-    assert_eq!(config.host(Provider::Cloud), DEFAULT_CLOUD_HOST);
+    assert_eq!(config.provider, Provider::Local);
+    assert_eq!(config.host, DEFAULT_LOCAL_HOST);
+    let cloud = Config::from_vars(vars(&[("OLLAMA_DEFAULT", "cloud")])).unwrap();
+    assert_eq!(cloud.host, DEFAULT_CLOUD_HOST);
     assert_eq!(config.api_key, "");
     assert_eq!(config.model, DEFAULT_MODEL);
 }
@@ -24,34 +23,38 @@ fn blank_vars_count_as_missing() {
     let config =
         Config::from_vars(vars(&[("OLLAMA_MODEL", "  "), ("OLLAMA_DEFAULT", "")])).unwrap();
     assert_eq!(config.model, DEFAULT_MODEL);
-    assert_eq!(config.default_provider, Provider::Local);
+    assert_eq!(config.provider, Provider::Local);
 }
 
 #[test]
 fn values_are_trimmed_and_hosts_lose_trailing_slashes() {
-    let config = Config::from_vars(vars(&[
+    let pairs = [
         ("OLLAMA_LOCAL_HOST", " http://x:1// "),
         ("OLLAMA_CLOUD_HOST", "https://cloud/"),
         ("OLLAMA_API_KEY", " key "),
         ("OLLAMA_MODEL", " m "),
-    ]))
+    ];
+    let config = Config::from_vars(vars(&pairs)).unwrap();
+    assert_eq!(config.host, "http://x:1");
+    let cloud = Config::from_vars(vars(
+        &[pairs.as_slice(), &[("OLLAMA_DEFAULT", "cloud")]].concat(),
+    ))
     .unwrap();
-    assert_eq!(config.host(Provider::Local), "http://x:1");
-    assert_eq!(config.host(Provider::Cloud), "https://cloud");
-    assert_eq!(config.api_key, "key");
+    assert_eq!(cloud.host, "https://cloud");
+    assert_eq!(cloud.api_key, "key");
     assert_eq!(config.model, "m");
 }
 
 #[test]
-fn default_provider_is_case_insensitive() {
+fn provider_is_case_insensitive() {
     let cloud = Config::from_vars(vars(&[("OLLAMA_DEFAULT", " Cloud ")])).unwrap();
     let local = Config::from_vars(vars(&[("OLLAMA_DEFAULT", "LOCAL")])).unwrap();
-    assert_eq!(cloud.default_provider, Provider::Cloud);
-    assert_eq!(local.default_provider, Provider::Local);
+    assert_eq!(cloud.provider, Provider::Cloud);
+    assert_eq!(local.provider, Provider::Local);
 }
 
 #[test]
-fn unknown_default_provider_is_an_error() {
+fn unknown_provider_is_an_error() {
     let error = Config::from_vars(vars(&[("OLLAMA_DEFAULT", "remote")])).unwrap_err();
     assert_eq!(
         error,
@@ -61,9 +64,14 @@ fn unknown_default_provider_is_an_error() {
 
 #[test]
 fn only_the_cloud_gets_the_api_key() {
-    let config = Config::from_vars(vars(&[("OLLAMA_API_KEY", "secret")])).unwrap();
-    assert_eq!(config.api_key_for(Provider::Cloud), "secret");
-    assert_eq!(config.api_key_for(Provider::Local), "");
+    let local = Config::from_vars(vars(&[("OLLAMA_API_KEY", "secret")])).unwrap();
+    assert_eq!(local.api_key, "");
+    let cloud = Config::from_vars(vars(&[
+        ("OLLAMA_API_KEY", "secret"),
+        ("OLLAMA_DEFAULT", "cloud"),
+    ]))
+    .unwrap();
+    assert_eq!(cloud.api_key, "secret");
 }
 
 #[test]
@@ -90,7 +98,7 @@ fn env_wins_over_the_user_file() {
     let config = Config::load(vars(&[("OLLAMA_MODEL", "env")]), Some(&user)).unwrap();
     assert_eq!(config.model, "env");
     assert_eq!(config.api_key, "user-key");
-    assert_eq!(config.default_provider, Provider::Cloud);
+    assert_eq!(config.provider, Provider::Cloud);
 }
 
 #[test]
@@ -145,7 +153,11 @@ fn invalid_value_in_a_file_is_an_error() {
 
 #[test]
 fn debug_output_hides_the_api_key() {
-    let config = Config::from_vars(vars(&[("OLLAMA_API_KEY", "secret")])).unwrap();
+    let config = Config::from_vars(vars(&[
+        ("OLLAMA_API_KEY", "secret"),
+        ("OLLAMA_DEFAULT", "cloud"),
+    ]))
+    .unwrap();
     let shown = format!("{config:?}");
     assert!(!shown.contains("secret"), "{shown}");
     assert!(shown.contains("api_key: \"set\""), "{shown}");
@@ -231,7 +243,7 @@ fn percentages_in_messages_are_rounded() {
 fn a_blank_environment_variable_falls_back_to_the_user_file() {
     let dir = TempDir::new();
     let user = dir.path().join("user.env");
-    std::fs::write(&user, "OLLAMA_API_KEY=from-file\n").unwrap();
+    std::fs::write(&user, "OLLAMA_API_KEY=from-file\nOLLAMA_DEFAULT=cloud\n").unwrap();
     let config = Config::load(vars(&[("OLLAMA_API_KEY", "  ")]), Some(&user)).unwrap();
     assert_eq!(config.api_key, "from-file");
 }
