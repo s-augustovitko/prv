@@ -1,8 +1,8 @@
 use super::*;
 
 use crate::app::{App, Focus, Loading, PickerState, Screen};
-use crate::test_support::TempDir;
-use crate::ui::test_helpers::{draw_app, reviewing};
+use crate::test_support::{TempDir, pr_ref};
+use crate::ui::test_helpers::{draw_app, local_review, reviewing};
 
 #[test]
 fn key_hints_depend_on_screen_and_focus() {
@@ -94,7 +94,7 @@ fn help_uses_two_columns_on_a_short_wide_terminal() {
         .find(|line| line.contains("next / previous / go to tab"))
         .unwrap();
     assert!(
-        row.contains("search the diff"),
+        row.contains("next / previous match"),
         "two entries share a row: {row}"
     );
     let narrow = draw_app(&app, 60, 16).text();
@@ -111,13 +111,96 @@ fn help_uses_two_columns_on_a_short_wide_terminal() {
 #[test]
 fn help_shows_every_entry_on_80x24() {
     let dir = TempDir::new();
-    let mut app = reviewing(&dir);
-    app.help_open = true;
-    for focus in [Focus::Files, Focus::Diff] {
-        app.focus = focus;
-        let text = draw_app(&app, 80, 24).text();
-        for (key, desc) in help_entries(&app) {
-            assert!(text.contains(desc), "{key}: {desc} missing from\n{text}");
+    for mut app in [reviewing(&dir), local_review(&dir, |_| {})] {
+        app.help_open = true;
+        for focus in [Focus::Files, Focus::Diff] {
+            app.focus = focus;
+            let rows = draw_app(&app, 80, 24).rows();
+            let text = rows.join("\n");
+            for (key, desc) in help_entries(&app) {
+                assert!(text.contains(desc), "{key}: {desc} missing from\n{text}");
+            }
+            assert!(rows[23].contains("┘"), "{}", rows[23]);
         }
     }
+}
+
+#[test]
+fn local_key_hints_name_the_git_keys() {
+    let dir = TempDir::new();
+    let mut app = local_review(&dir, |_| {});
+    assert_eq!(
+        key_hints(&app),
+        "space: stage  C: commit  p/P: pull/push  u: next  l: diff  ?: help  q: quit"
+    );
+    app.focus = Focus::Diff;
+    assert!(key_hints(&app).starts_with("j/k: scroll"));
+}
+
+#[test]
+fn pr_key_hints_keep_the_review_keys() {
+    let dir = TempDir::new();
+    assert_eq!(
+        key_hints(&reviewing(&dir)),
+        "j/k: move  space: mark  u: next  tab: tabs  l: diff  g: group  ?: help  q: quit"
+    );
+}
+
+#[test]
+fn help_says_a_double_click_toggles_a_file() {
+    let dir = TempDir::new();
+    assert!(
+        help_entries(&reviewing(&dir))
+            .contains(&("click", "tab/row/panel; again: fold; double: toggle file"))
+    );
+}
+
+#[test]
+fn local_help_lists_commit_pull_and_push_but_not_approve() {
+    let dir = TempDir::new();
+    let entries = help_entries(&local_review(&dir, |_| {}));
+    assert!(entries.contains(&("space", "stage / unstage file, folder or group")));
+    assert!(entries.contains(&("u", "next unstaged file")));
+    assert!(entries.contains(&("C", "commit the staged files")));
+    assert!(entries.contains(&("p / P", "git pull / git push")));
+    assert!(!entries.iter().any(|(key, _)| *key == "A"));
+}
+
+#[test]
+fn pr_help_lists_approve_only_with_gh() {
+    let dir = TempDir::new();
+    let mut app = reviewing(&dir);
+    let entries = help_entries(&app);
+    assert!(entries.contains(&("A", "approve the PR")));
+    assert!(entries.contains(&("space", "mark file, folder or group reviewed / unreviewed")));
+    assert!(entries.contains(&("u", "next unreviewed file")));
+    assert!(
+        !entries
+            .iter()
+            .any(|(key, _)| *key == "C" || *key == "p / P")
+    );
+    app.gh_installed = false;
+    assert!(!help_entries(&app).iter().any(|(key, _)| *key == "A"));
+}
+
+#[test]
+fn without_gh_help_says_esc_quits() {
+    let dir = TempDir::new();
+    let mut app = local_review(&dir, |_| {});
+    app.gh_installed = false;
+    assert!(help_entries(&app).contains(&("Esc", "clear the search, or quit")));
+}
+
+#[test]
+fn popup_hints_replace_the_key_hints() {
+    let dir = TempDir::new();
+    let mut app = reviewing(&dir);
+    app.commit_message = Some(String::new());
+    assert_eq!(
+        key_hints(&app),
+        "type the message  enter: commit  esc: cancel"
+    );
+    app.commit_message = None;
+    app.approve_prompt = Some(pr_ref());
+    assert_eq!(key_hints(&app), "y: approve  any other key: cancel");
 }

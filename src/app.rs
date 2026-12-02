@@ -1,5 +1,6 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
 
 use ratatui::crossterm::event::KeyEvent;
 use ratatui::layout::Rect;
@@ -7,11 +8,13 @@ use ratatui::layout::Rect;
 use crate::layout::{inside_border, review_areas, screen_areas, window_start};
 
 use crate::config::{Config, Provider};
-use crate::github::{PrArg, PullRequest, SEARCH_LIMIT};
-use crate::review::ReviewState;
-use crate::store::{ClefCache, Marks, Store};
+use crate::github::PullRequest;
+use crate::github::source::{PrArg, PrRef};
+use crate::review::{ReviewState, Row};
+use crate::store::{ClefCache, Store};
 use crate::worker::{CheckSlots, WorkerMessage};
 
+mod actions;
 mod checks;
 mod groups;
 mod keys;
@@ -26,13 +29,13 @@ mod test_helpers;
 pub use picker::PickerState;
 pub use screen::{Effect, Loading, Screen};
 
+use actions::Busy;
 use checks::{classify, note_cache_use};
 use groups::saved_groups;
 use navigation::keep_view;
 
-const SOME_PRS_MISSING: &str = "Some PRs may be missing";
-const NO_PRS: &str = "No open PRs where your review is requested or that you authored";
 const REFRESHING: &str = "Refreshing…";
+const GH_NEEDED: &str = "gh is needed to review PRs; prv . works without it";
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Focus {
@@ -47,12 +50,20 @@ pub struct App {
     /// Whether keys type into the diff search.
     pub searching: bool,
     pub status: String,
-    pub provider: Provider,
+    pub gh_installed: bool,
+    /// `Some` while the commit popup is open.
+    pub commit_message: Option<String>,
+    /// The typed message of the commit in flight, to open the popup again if it fails.
+    committing: Option<String>,
+    /// `Some` while asking whether to approve this PR.
+    pub approve_prompt: Option<PrRef>,
+    /// Whether a git command or an approval runs, so a second one waits.
+    busy: Busy,
+    /// When and on which list row the last click landed, to tell a double click.
+    last_click: Option<(Instant, Row)>,
     pub generation: Arc<AtomicU64>,
-    /// Shared by every batch of Clef checks to the local host, to limit how many run at once.
-    local_slots: Arc<CheckSlots>,
-    /// The same for the cloud, so switching provider never waits for the other host.
-    cloud_slots: Arc<CheckSlots>,
+    /// Shared by every batch of Clef checks, to limit how many run at once.
+    check_slots: Arc<CheckSlots>,
     /// The latest PR load asked for; replies to older ones are dropped.
     pr_request: u64,
     /// The latest grouping asked for; older answers for the same PR are dropped.
@@ -67,17 +78,21 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(config: Config, store: Store) -> App {
+    pub fn new(config: Config, store: Store, gh_installed: bool) -> App {
         App {
             screen: Screen::Loading(Loading::PrList),
             focus: Focus::Files,
             help_open: false,
             searching: false,
             status: String::new(),
-            provider: config.default_provider,
+            gh_installed,
+            commit_message: None,
+            committing: None,
+            approve_prompt: None,
+            busy: Busy::Idle,
+            last_click: None,
             generation: Arc::new(AtomicU64::new(0)),
-            local_slots: Arc::new(CheckSlots::default()),
-            cloud_slots: Arc::new(CheckSlots::default()),
+            check_slots: Arc::new(CheckSlots::default()),
             pr_request: 0,
             group_request: 0,
             group_request_pr_key: String::new(),
@@ -93,12 +108,14 @@ impl App {
         self.save_cache();
     }
 
-    /// The limit on checks running at once against `provider`'s host.
-    pub fn check_slots(&self, provider: Provider) -> &Arc<CheckSlots> {
-        match provider {
-            Provider::Local => &self.local_slots,
-            Provider::Cloud => &self.cloud_slots,
-        }
+    /// The limit on Clef checks running at once.
+    pub fn check_slots(&self) -> &Arc<CheckSlots> {
+        &self.check_slots
+    }
+
+    /// Which Ollama prv uses, from `OLLAMA_DEFAULT`.
+    pub fn provider(&self) -> Provider {
+        self.config.provider
     }
 
     pub fn model(&self) -> &str {
@@ -107,6 +124,10 @@ impl App {
 
     pub fn start(&mut self, arg: Option<PrArg>) -> Vec<Effect> {
         self.searching = false;
+        if !self.gh_installed && arg != Some(PrArg::Local) {
+            self.screen = Screen::Failed(GH_NEEDED.to_string());
+            return Vec::new();
+        }
         if let Some(arg) = arg {
             let loading = if arg == PrArg::Local {
                 Loading::Local
@@ -133,8 +154,8 @@ impl App {
         effects
     }
 
-    pub fn handle_click(&mut self, column: u16, row: u16) -> Vec<Effect> {
-        let effects = self.click(column, row);
+    pub fn handle_click(&mut self, column: u16, row: u16, now: Instant) -> Vec<Effect> {
+        let effects = self.click(column, row, now);
         self.follow_selection();
         effects
     }
@@ -171,6 +192,9 @@ impl App {
     }
 
     fn message(&mut self, msg: WorkerMessage) -> Vec<Effect> {
+        if let WorkerMessage::PrLoaded { request, .. } = msg {
+            self.reload_landed(request);
+        }
         match msg {
             WorkerMessage::PrLoaded { request, .. } if request != self.pr_request => {}
             WorkerMessage::PrLoaded { result: Ok(pr), .. } => return self.open_review(pr),
@@ -182,22 +206,7 @@ impl App {
             WorkerMessage::PrLoaded { result: Err(e), .. } | WorkerMessage::PrList(Err(e)) => {
                 self.screen = Screen::Failed(e);
             }
-            WorkerMessage::PrList(Ok(listing)) => {
-                let mut notes = Vec::new();
-                if let Some(e) = &listing.failed_search {
-                    notes.push(format!("{SOME_PRS_MISSING}: {e}"));
-                }
-                if listing.limit_reached {
-                    notes.push(format!(
-                        "Only the first {SEARCH_LIMIT} PRs of each search are listed"
-                    ));
-                }
-                if notes.is_empty() && listing.prs.is_empty() {
-                    notes.push(NO_PRS.to_string());
-                }
-                self.status = notes.join("  ");
-                self.screen = Screen::Picker(PickerState::new(listing.prs));
-            }
+            WorkerMessage::PrList(Ok(listing)) => self.list_loaded(listing),
             WorkerMessage::HunkChecked { job, result } => self.apply_check(&job, result),
             WorkerMessage::Grouped {
                 request, pr_key, ..
@@ -205,6 +214,7 @@ impl App {
             WorkerMessage::Grouped { pr_key, result, .. } => self.apply_groups(&pr_key, result),
             WorkerMessage::BrowserOpened(Err(e)) => self.status = e,
             WorkerMessage::BrowserOpened(Ok(())) => {}
+            WorkerMessage::ActionDone(result) => return self.action_done(result),
         }
         Vec::new()
     }
@@ -218,23 +228,28 @@ impl App {
         }
     }
 
+    /// Waits for a running git command or approval and its reload. Without gh there is no PR
+    /// list to go back to, so prv closes.
     fn back_to_list(&mut self) -> Vec<Effect> {
+        if self.refuse_while_busy() {
+            return Vec::new();
+        }
+        if !self.gh_installed {
+            return self.quit();
+        }
         self.next_generation();
         self.start(None)
     }
 
     fn open_review(&mut self, pr: PullRequest) -> Vec<Effect> {
+        // Rows may point at other files now, so a click before the reload starts no double click.
+        self.last_click = None;
         let generation = self.next_generation();
         let pr_key = pr.source.key();
         self.store.touch_pr(&pr_key);
         let marks = self.store.load_marks(&pr_key);
-        let classified = classify(
-            &self.cache,
-            &self.config,
-            self.provider,
-            &pr.files,
-            generation,
-        );
+        let failed = self.failed_checks(&pr.source);
+        let classified = classify(&self.cache, &self.config, &pr.files, generation, &failed);
         note_cache_use(&mut self.cache, &classified.cached_keys);
         let mut state = ReviewState::new(pr, classified.verdicts, marks);
         state.groups = saved_groups(&self.store, &state);
@@ -247,30 +262,13 @@ impl App {
         if self.status == REFRESHING {
             self.status.clear();
         }
-        if let Some(notice) = &state.pr().notice {
+        if let Some(notice) = &state.pr().notice
+            && self.status.is_empty()
+        {
             self.status.clone_from(notice);
         }
         self.screen = Screen::Review(Box::new(state));
         self.check_effects(classified.jobs)
-    }
-
-    fn toggle_mark(&mut self) {
-        let Screen::Review(state) = &mut self.screen else {
-            return;
-        };
-        let before = state.marks.clone();
-        state.toggle_selected();
-        let changes: Marks = state
-            .marks
-            .iter()
-            .filter(|(path, marks)| before.get(*path) != Some(marks))
-            .map(|(path, marks)| (path.clone(), marks.clone()))
-            .collect();
-        if !changes.is_empty()
-            && let Err(e) = self.store.save_marks(&state.pr().source.key(), &changes)
-        {
-            self.status = e;
-        }
     }
 
     fn save_cache(&mut self) {

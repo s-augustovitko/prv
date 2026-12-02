@@ -1,5 +1,4 @@
 use super::*;
-use std::sync::Arc;
 
 use ratatui::crossterm::event::{KeyCode, KeyModifiers};
 
@@ -7,7 +6,6 @@ use crate::app::test_helpers::{
     app, check, loaded, open, open_job, press, press_with, review, review_mut, sample_pr,
 };
 use crate::app::{App, Effect, Loading, Screen};
-use crate::config::Provider;
 use crate::store::{CachedCheck, ClefCache, Store, cache_key};
 use crate::test_support::{TempDir, config, file_with_hunks, hunk, pull_request};
 use crate::verdict::Verdict;
@@ -17,10 +15,9 @@ fn opening_a_pr_checks_every_hunk() {
     let dir = TempDir::new();
     let mut app = app(&dir);
     let effects = app.handle_message(loaded(&app, Ok(sample_pr())));
-    let [Effect::CheckHunks { provider, jobs }] = effects.as_slice() else {
+    let [Effect::CheckHunks { jobs }] = effects.as_slice() else {
         panic!("{effects:?}");
     };
-    assert_eq!(*provider, Provider::Local);
     let indexes: Vec<(usize, usize)> = jobs
         .iter()
         .map(|job| (job.file_index, job.hunk_index))
@@ -50,6 +47,7 @@ fn cloud_without_api_key_leaves_hunks_unchecked() {
     let mut app = App::new(
         config(&[("OLLAMA_DEFAULT", "cloud")]),
         Store::new(dir.path().into()),
+        true,
     );
     let effects = app.handle_message(loaded(&app, Ok(sample_pr())));
     assert_eq!(effects, Vec::new());
@@ -64,15 +62,9 @@ fn cloud_without_api_key_leaves_hunks_unchecked() {
 fn cloud_with_api_key_checks_hunks() {
     let dir = TempDir::new();
     let cloud = config(&[("OLLAMA_DEFAULT", "cloud"), ("OLLAMA_API_KEY", "k")]);
-    let mut app = App::new(cloud, Store::new(dir.path().into()));
+    let mut app = App::new(cloud, Store::new(dir.path().into()), true);
     let effects = app.handle_message(loaded(&app, Ok(sample_pr())));
-    assert!(matches!(
-        effects.as_slice(),
-        [Effect::CheckHunks {
-            provider: Provider::Cloud,
-            ..
-        }]
-    ));
+    assert!(matches!(effects.as_slice(), [Effect::CheckHunks { .. }]));
 }
 
 #[test]
@@ -111,6 +103,36 @@ fn cache_is_saved_when_all_hunks_are_checked() {
         check(&mut app, job, Ok(0.5));
     }
     assert_eq!(Store::new(dir.path().into()).load_cache().len(), 4);
+}
+
+#[test]
+fn a_check_error_is_added_to_the_result_of_a_git_command() {
+    let dir = TempDir::new();
+    let mut app = app(&dir);
+    let jobs = open(&mut app);
+    app.status = "Pushed".to_string();
+    check(&mut app, &jobs[0], Err("Ollama down".to_string()));
+    assert_eq!(app.status, "Pushed  Ollama down");
+}
+
+#[test]
+fn a_check_error_replaces_refreshing_so_the_refresh_still_clears_it() {
+    let dir = TempDir::new();
+    let mut app = app(&dir);
+    let jobs = open(&mut app);
+    press(&mut app, KeyCode::Char('r'));
+    check(&mut app, &jobs[0], Err("Ollama down".to_string()));
+    assert_eq!(app.status, "Ollama down");
+}
+
+#[test]
+fn the_same_check_error_is_shown_once() {
+    let dir = TempDir::new();
+    let mut app = app(&dir);
+    let jobs = open(&mut app);
+    check(&mut app, &jobs[0], Err("Ollama down".to_string()));
+    check(&mut app, &jobs[1], Err("Ollama down".to_string()));
+    assert_eq!(app.status, "Ollama down");
 }
 
 #[test]
@@ -161,52 +183,6 @@ fn stale_or_unknown_checks_are_cached_but_not_shown() {
 }
 
 #[test]
-fn c_switches_provider_and_checks_again() {
-    let dir = TempDir::new();
-    let mut app = App::new(
-        config(&[("OLLAMA_API_KEY", "k")]),
-        Store::new(dir.path().into()),
-    );
-    let jobs = open(&mut app);
-    check(&mut app, &jobs[0], Ok(0.5));
-    app.status = "old".to_string();
-    let effects = press(&mut app, KeyCode::Char('c'));
-    assert_eq!(app.provider, Provider::Cloud);
-    assert_eq!(app.status, "");
-    let [Effect::CheckHunks { provider, jobs }] = effects.as_slice() else {
-        panic!("{effects:?}");
-    };
-    assert_eq!(*provider, Provider::Cloud);
-    assert_eq!(jobs.len(), 4);
-    assert!(jobs.iter().all(|job| job.generation == 2));
-    assert_eq!(Store::new(dir.path().into()).load_cache().len(), 1);
-    let effects = press(&mut app, KeyCode::Char('c'));
-    assert!(matches!(effects.as_slice(), [Effect::CheckHunks { jobs, .. }] if jobs.len() == 3));
-    assert_eq!(
-        review(&app).verdicts[0][0],
-        Verdict::Real,
-        "cached for local"
-    );
-}
-
-#[test]
-fn switching_to_cloud_without_a_key_reports_it() {
-    let dir = TempDir::new();
-    let mut app = app(&dir);
-    open(&mut app);
-    assert_eq!(press(&mut app, KeyCode::Char('c')), Vec::new());
-    assert_eq!(app.status, EMPTY_API_KEY);
-}
-
-#[test]
-fn switching_provider_outside_a_review_only_toggles() {
-    let dir = TempDir::new();
-    let mut app = app(&dir);
-    assert_eq!(app.switch_provider(), Vec::new());
-    assert_eq!(app.provider, Provider::Cloud);
-}
-
-#[test]
 fn marking_while_checking_survives_the_results() {
     let dir = TempDir::new();
     let mut app = app(&dir);
@@ -221,7 +197,7 @@ fn marking_while_checking_survives_the_results() {
 fn opening_a_pr_refreshes_its_cached_answers() {
     let dir = TempDir::new();
     let store = Store::new(dir.path().into());
-    let mut app = App::new(config(&[]), Store::new(dir.path().into()));
+    let mut app = App::new(config(&[]), Store::new(dir.path().into()), true);
     for job in &open(&mut app) {
         check(&mut app, job, Ok(0.5));
     }
@@ -239,7 +215,7 @@ fn opening_a_pr_refreshes_its_cached_answers() {
         })
         .collect();
     store.save_cache(&old).unwrap();
-    let mut app = App::new(config(&[]), Store::new(dir.path().into()));
+    let mut app = App::new(config(&[]), Store::new(dir.path().into()), true);
     app.handle_message(loaded(&app, Ok(sample_pr())));
     assert!(app.cache.values().all(|check| check.last_used > 1));
 }
@@ -304,6 +280,7 @@ fn shift_r_with_nothing_to_retry_says_so() {
     let mut app = App::new(
         config(&[("OLLAMA_DEFAULT", "cloud")]),
         Store::new(dir.path().into()),
+        true,
     );
     app.handle_message(loaded(&app, Ok(sample_pr())));
     assert_eq!(press(&mut app, KeyCode::Char('R')), Vec::new());
@@ -325,12 +302,7 @@ fn shift_r_uses_answers_already_in_the_cache() {
         check(&mut app, job, Ok(0.1));
     }
     let hunk = hunk("@@ -1 +1 @@", &["-a", "+b"]);
-    let key = cache_key(
-        app.config.host(app.provider),
-        &app.config.model,
-        "src/a.rs",
-        &hunk,
-    );
+    let key = cache_key(&app.config.host, &app.config.model, "src/a.rs", &hunk);
     let answer = CachedCheck {
         probability: 0.99,
         last_used: 1,
@@ -353,14 +325,14 @@ fn shift_r_uses_answers_already_in_the_cache() {
 fn configured_thresholds_decide_the_verdicts() {
     let dir = TempDir::new();
     let thresholds = config(&[("NOOP_THRESHOLD", "80"), ("WARNING_THRESHOLD", "70")]);
-    let mut app = App::new(thresholds, Store::new(dir.path().into()));
+    let mut app = App::new(thresholds, Store::new(dir.path().into()), true);
     let jobs = open(&mut app);
     check(&mut app, &jobs[0], Ok(0.85));
     check(&mut app, &jobs[1], Ok(0.75));
     assert_eq!(review(&app).verdicts[0][0], Verdict::NoOp);
     assert_eq!(review(&app).verdicts[0][1], Verdict::NoOpWithWarning);
     app.shutdown();
-    let mut app = App::new(config(&[]), Store::new(dir.path().into()));
+    let mut app = App::new(config(&[]), Store::new(dir.path().into()), true);
     app.handle_message(loaded(&app, Ok(sample_pr())));
     assert_eq!(
         review(&app).verdicts[0],
@@ -396,16 +368,65 @@ fn a_stale_answer_is_still_cached() {
     );
 }
 
+/// Opens `sample_pr`, the first hunk's check fails and the others pass.
+fn open_with_a_failed_check(app: &mut App) {
+    let jobs = open(app);
+    check(app, &jobs[0], Err("Ollama down".to_string()));
+    for job in &jobs[1..] {
+        check(app, job, Ok(0.1));
+    }
+    app.status.clear();
+}
+
 #[test]
-fn local_and_cloud_checks_have_their_own_limit() {
+fn a_reload_keeps_failed_hunks_unchecked_without_asking_again() {
     let dir = TempDir::new();
-    let app = app(&dir);
-    assert!(Arc::ptr_eq(
-        app.check_slots(Provider::Local),
-        app.check_slots(Provider::Local)
-    ));
-    assert!(!Arc::ptr_eq(
-        app.check_slots(Provider::Local),
-        app.check_slots(Provider::Cloud)
-    ));
+    let mut app = app(&dir);
+    open_with_a_failed_check(&mut app);
+    let effects = app.handle_message(loaded(&app, Ok(sample_pr())));
+    assert_eq!(effects, Vec::new());
+    assert_eq!(
+        review(&app).verdicts[0][0],
+        Verdict::Unchecked("Ollama down".to_string())
+    );
+    assert_eq!(app.status, "", "the error is not shown again");
+    let effects = press_with(&mut app, KeyCode::Char('R'), KeyModifiers::SHIFT);
+    assert!(matches!(effects.as_slice(), [Effect::CheckHunks { jobs, .. }] if jobs.len() == 1));
+}
+
+#[test]
+fn a_reload_asks_about_a_failed_hunk_whose_content_changed() {
+    let dir = TempDir::new();
+    let mut app = app(&dir);
+    open_with_a_failed_check(&mut app);
+    let mut changed = sample_pr();
+    changed.files[0] = file_with_hunks(
+        "src/a.rs",
+        vec![
+            hunk("@@ -1 +1 @@", &["-a", "+z"]),
+            hunk("@@ -9 +9 @@", &["+c"]),
+        ],
+    );
+    let effects = app.handle_message(loaded(&app, Ok(changed)));
+    let [Effect::CheckHunks { jobs, .. }] = effects.as_slice() else {
+        panic!("{effects:?}");
+    };
+    assert_eq!(
+        jobs.iter()
+            .map(|job| (job.file_index, job.hunk_index))
+            .collect::<Vec<_>>(),
+        [(0, 0)]
+    );
+}
+
+#[test]
+fn opening_another_source_asks_about_failed_hunks_again() {
+    let dir = TempDir::new();
+    let mut app = app(&dir);
+    open_with_a_failed_check(&mut app);
+    let mut other = sample_pr();
+    other.source = Source::Local("/repo".to_string());
+    let effects = app.handle_message(loaded(&app, Ok(other)));
+    assert!(matches!(effects.as_slice(), [Effect::CheckHunks { jobs, .. }] if jobs.len() == 1));
+    assert_eq!(review(&app).verdicts[0][0], Verdict::Checking);
 }

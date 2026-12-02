@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use crate::diff::FileContent;
 use crate::review::test_helpers::{BINARY, CODE, UNIT, state, state_with};
 use crate::review::{MarkKind, Tab};
@@ -137,4 +139,81 @@ fn an_unread_file_has_its_own_mark() {
         state_with(|pr| pr.files[BINARY].content = content).file_hashes[BINARY].clone()
     };
     assert_ne!(hash(FileContent::NotRead), hash(FileContent::TooLarge));
+}
+
+#[test]
+fn local_changes_are_reviewed_when_fully_staged() {
+    let mut state = state_with(|pr| pr.staged = Some(HashSet::from(["src/a.rs".to_string()])));
+    state.toggle_selected();
+    state.selected = UNIT;
+    state.toggle_selected();
+    for kind in [MarkKind::Real, MarkKind::NoOp] {
+        assert!(state.is_reviewed(CODE, kind));
+        assert!(!state.is_reviewed(UNIT, kind), "marks do not count");
+    }
+}
+
+#[test]
+fn toggle_target_marks_when_one_file_is_unreviewed() {
+    let mut state = state();
+    state.groups = Some(vec![group("All", &["src/a.rs", "logo.png"])]);
+    state.selected = 0;
+    state.set_reviewed(CODE, MarkKind::Real, true);
+    assert_eq!(state.toggle_target(), (vec![CODE, BINARY], true));
+}
+
+#[test]
+fn toggle_target_unmarks_when_every_file_is_reviewed() {
+    let mut state = state();
+    state.groups = Some(vec![group("All", &["src/a.rs", "logo.png"])]);
+    state.selected = 0;
+    state.set_reviewed(CODE, MarkKind::Real, true);
+    state.set_reviewed(BINARY, MarkKind::Real, true);
+    assert_eq!(state.toggle_target(), (vec![CODE, BINARY], false));
+}
+
+#[test]
+fn file_paths_include_the_old_path_of_a_rename() {
+    let state = state_with(|pr| pr.files[CODE].old_path = Some("src/old.rs".to_string()));
+    assert_eq!(
+        state.file_paths(&[CODE, BINARY]),
+        ["src/a.rs", "src/old.rs", "logo.png"]
+    );
+    assert_eq!(state.file_paths(&[]), Vec::<String>::new());
+}
+
+#[test]
+fn a_partly_staged_file_is_not_reviewed_so_space_stages_the_rest() {
+    let state = state_with(|pr| {
+        pr.staged = Some(HashSet::new());
+        pr.partly_staged = HashSet::from(["src/a.rs".to_string()]);
+    });
+    assert!(state.is_partly_staged(CODE));
+    assert!(!state.is_partly_staged(UNIT));
+    assert!(!state.is_reviewed(CODE, MarkKind::Real));
+    assert_eq!(state.toggle_target(), (vec![CODE], true));
+}
+
+#[test]
+fn only_conflicted_paths_are_conflicted() {
+    let state = state_with(|pr| pr.conflicted = HashSet::from(["src/a.rs".to_string()]));
+    assert!(state.is_conflicted(CODE));
+    assert!(!state.is_conflicted(UNIT));
+}
+
+#[test]
+fn the_staged_file_count_adds_fully_and_partly_staged_files() {
+    let state = state_with(|pr| {
+        pr.staged = Some(HashSet::from([
+            "src/a.rs".to_string(),
+            "logo.png".to_string(),
+        ]));
+        pr.partly_staged = HashSet::from(["src/fmt.rs".to_string()]);
+    });
+    assert_eq!(state.staged_file_count(), 3);
+    assert_eq!(
+        state_with(|_| {}).staged_file_count(),
+        0,
+        "a PR stages nothing"
+    );
 }

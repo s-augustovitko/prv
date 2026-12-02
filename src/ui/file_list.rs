@@ -67,14 +67,18 @@ fn row_line(state: &ReviewState, tree_row: &TreeRow, width: usize) -> Line<'stat
                 .filter_map(|hunk| verdicts.get(hunk))
                 .collect();
             let kind = MarkKind::for_tab(state.tab);
-            let mut spans = vec![Span::raw(format!(
-                "{indent}{} ",
+            let checkbox = if state.is_partly_staged(file) {
+                "[~]"
+            } else {
                 checkbox(state.is_reviewed(file, kind))
-            ))];
+            };
+            let mut spans = vec![Span::raw(format!("{indent}{checkbox} "))];
             if shown.iter().any(|v| **v == Verdict::NoOpWithWarning) {
                 spans.push(Span::raw("⚠ ").yellow());
             }
-            if shown.iter().any(|v| matches!(v, Verdict::Unchecked(_))) {
+            if state.is_conflicted(file) {
+                spans.push(Span::raw("! ").red());
+            } else if shown.iter().any(|v| matches!(v, Verdict::Unchecked(_))) {
                 spans.push(Span::raw("? ").magenta());
             }
             let room = width.saturating_sub(spans.iter().map(Span::width).sum());

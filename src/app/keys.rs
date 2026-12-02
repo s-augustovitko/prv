@@ -1,6 +1,7 @@
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
-use crate::github::Source;
+use crate::github::source::Source;
+use crate::local::actions::GitAction;
 use crate::review::Tab;
 
 use super::navigation::{Move, move_in_review, next_tab, select_row, show_tab};
@@ -9,6 +10,7 @@ use super::search::Jump;
 use super::{App, Focus, REFRESHING};
 
 const ALL_REVIEWED: &str = "Every file in this tab is reviewed";
+const ALL_STAGED: &str = "Every file in this tab is staged";
 const NO_PAGE_TO_OPEN: &str = "Local changes have no page to open";
 
 const PAGE: isize = 10;
@@ -22,7 +24,7 @@ impl App {
         }
         self.status.clear();
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
-            return vec![Effect::Quit];
+            return self.quit();
         }
         if key
             .modifiers
@@ -36,6 +38,12 @@ impl App {
             }
             return Vec::new();
         }
+        if let Some(pr) = self.approve_prompt.take() {
+            return self.answer_approval(pr, key.code);
+        }
+        if self.commit_message.is_some() {
+            return self.commit_key(key.code);
+        }
         if self.typing() {
             return self.type_key(key.code);
         }
@@ -44,7 +52,7 @@ impl App {
                 self.help_open = true;
                 Vec::new()
             }
-            KeyCode::Char('q') => vec![Effect::Quit],
+            KeyCode::Char('q') => self.quit(),
             _ => match self.screen {
                 Screen::Picker(_) => self.picker_key(key.code),
                 Screen::Review(_) => self.review_key(key),
@@ -97,7 +105,11 @@ impl App {
             KeyCode::Char('<') => {
                 state.diff_hscroll = state.diff_hscroll.saturating_sub(HSCROLL_STEP);
             }
-            KeyCode::Char(' ') => self.toggle_mark(),
+            KeyCode::Char(' ') => return self.toggle_mark(),
+            KeyCode::Char('C') => self.open_commit_popup(),
+            KeyCode::Char('p') => return self.run_git(GitAction::Pull),
+            KeyCode::Char('P') => return self.run_git(GitAction::Push),
+            KeyCode::Char('A') => self.ask_approval(),
             KeyCode::Enter => state.toggle_collapsed(),
             KeyCode::Char('/') => {
                 state.search.clear();
@@ -111,6 +123,7 @@ impl App {
                     select_row(state, row);
                     self.focus = Focus::Files;
                 }
+                None if state.pr().source.is_local() => self.status = ALL_STAGED.into(),
                 None => self.status = ALL_REVIEWED.into(),
             },
             KeyCode::Char('o') => match &state.pr().source {
@@ -119,6 +132,10 @@ impl App {
             },
             KeyCode::Char('r') => {
                 let arg = state.pr().source.arg();
+                // A reload while git changes the index could make git fail on its lock.
+                if self.refuse_while_busy() {
+                    return Vec::new();
+                }
                 self.status = REFRESHING.into();
                 return vec![self.open_pr(arg)];
             }
@@ -126,7 +143,6 @@ impl App {
             KeyCode::Esc => return self.back_to_list(),
             KeyCode::Char('g') => return self.toggle_grouping(),
             KeyCode::Char('G') => return self.regroup(),
-            KeyCode::Char('c') => return self.switch_provider(),
             KeyCode::Char('R') => return self.retry_unchecked(),
             _ => {}
         }

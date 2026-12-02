@@ -1,14 +1,16 @@
+use std::collections::HashSet;
+
 use super::*;
-use crate::github::Source;
+use crate::github::source::Source;
 use ratatui::layout::{Position, Rect};
 use ratatui::style::{Color, Modifier};
 
 use crate::app::{Focus, Loading, PickerState, Screen};
 use crate::layout::{review_areas, screen_areas};
 use crate::review::Tab;
-use crate::test_support::{TempDir, summary};
+use crate::test_support::{TempDir, pr_ref, summary};
 use crate::ui::test_helpers::{
-    app, draw_app, review_state_ref, review_state_with, reviewing, state_mut,
+    app, draw_app, local_review, review_state_ref, review_state_with, reviewing, state_mut,
 };
 
 #[test]
@@ -198,6 +200,16 @@ fn the_error_screen_says_how_to_go_back() {
 }
 
 #[test]
+fn without_gh_the_error_screen_says_esc_quits() {
+    let dir = TempDir::new();
+    let mut app = app(&dir, Screen::Failed("boom".to_string()));
+    app.gh_installed = false;
+    let screenshot = draw_app(&app, 60, 6);
+    assert!(screenshot.text().contains("esc: quit  q: quit"));
+    assert!(screenshot.rows()[5].starts_with("esc: quit  ?: help  q: quit"));
+}
+
+#[test]
 fn local_changes_show_the_repository_in_the_header() {
     let dir = TempDir::new();
     let state = review_state_with(|pr| pr.source = Source::Local("/home/me/prv".to_string()));
@@ -219,4 +231,47 @@ fn reading_local_changes_says_so_and_how_to_go_back() {
         "{}",
         rows[5]
     );
+}
+
+#[test]
+fn the_commit_popup_shows_the_typed_message() {
+    let dir = TempDir::new();
+    let mut app = reviewing(&dir);
+    app.commit_message = Some("fix bug".to_string());
+    let text = draw_app(&app, 100, 24).text();
+    assert!(text.contains(" Commit 0 staged files "), "{text}");
+    assert!(text.contains("fix bug█"));
+}
+
+#[test]
+fn the_commit_popup_counts_fully_and_partly_staged_local_files() {
+    let dir = TempDir::new();
+    let mut app = local_review(&dir, |pr| {
+        pr.partly_staged = HashSet::from(["src/b.rs".to_string()]);
+    });
+    app.commit_message = Some(String::new());
+    let text = draw_app(&app, 100, 24).text();
+    assert!(text.contains(" Commit 2 staged files "), "{text}");
+}
+
+#[test]
+fn the_approve_confirm_shows_the_question() {
+    let dir = TempDir::new();
+    let mut app = reviewing(&dir);
+    app.approve_prompt = Some(pr_ref());
+    let text = draw_app(&app, 100, 24).text();
+    assert!(text.contains(" Approve "));
+    assert!(text.contains("Approve owner/repo #7? y/n"));
+}
+
+#[test]
+fn a_missing_gh_is_warned_about_in_the_status_line() {
+    let dir = TempDir::new();
+    let mut app = app(&dir, Screen::Loading(Loading::PrList));
+    app.gh_installed = false;
+    app.status = "something happened".to_string();
+    let rows = draw_app(&app, 80, 6).rows();
+    assert!(rows[4].starts_with("something happened  Install gh for the full feature set"));
+    app.gh_installed = true;
+    assert!(!draw_app(&app, 80, 6).text().contains("Install gh"));
 }

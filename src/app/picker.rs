@@ -1,12 +1,34 @@
 use ratatui::crossterm::event::KeyCode;
 
-use crate::github::{PrArg, PrSummary};
+use crate::github::source::PrArg;
+use crate::github::{PrListing, PrSummary, SEARCH_LIMIT};
 
 use super::App;
 use super::navigation::{Move, moved};
 use super::screen::{Effect, Screen};
 
+const SOME_PRS_MISSING: &str = "Some PRs may be missing";
+const NO_PRS: &str = "No open PRs where your review is requested or that you authored";
+
 impl App {
+    /// Shows the listed PRs, and what may be missing from the list.
+    pub(super) fn list_loaded(&mut self, listing: PrListing) {
+        let mut notes = Vec::new();
+        if let Some(e) = &listing.failed_search {
+            notes.push(format!("{SOME_PRS_MISSING}: {e}"));
+        }
+        if listing.limit_reached {
+            notes.push(format!(
+                "Only the first {SEARCH_LIMIT} PRs of each search are listed"
+            ));
+        }
+        if notes.is_empty() && listing.prs.is_empty() {
+            notes.push(NO_PRS.to_string());
+        }
+        self.status = notes.join("  ");
+        self.screen = Screen::Picker(PickerState::new(listing.prs));
+    }
+
     pub(super) fn picker_key(&mut self, code: KeyCode) -> Vec<Effect> {
         let Screen::Picker(picker) = &mut self.screen else {
             return Vec::new();

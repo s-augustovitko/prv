@@ -1,5 +1,5 @@
-use crate::config::Provider;
-use crate::github::{PrArg, PrRef};
+use crate::github::source::{PrArg, PrRef};
+use crate::local::actions::GitAction;
 use crate::review::ReviewState;
 use crate::worker::HunkJob;
 
@@ -45,7 +45,6 @@ pub enum Effect {
     },
     OpenInBrowser(PrRef),
     CheckHunks {
-        provider: Provider,
         jobs: Vec<HunkJob>,
     },
     Group {
@@ -53,6 +52,11 @@ pub enum Effect {
         pr_key: String,
         files: Vec<(String, String)>,
     },
+    Git {
+        root: String,
+        action: GitAction,
+    },
+    Approve(PrRef),
 }
 
 #[cfg(test)]

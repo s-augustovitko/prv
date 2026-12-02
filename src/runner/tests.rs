@@ -5,6 +5,40 @@ fn runner() -> SystemRunner {
 }
 
 #[test]
+fn on_the_terminal_a_program_runs_until_it_ends() {
+    let patient = SystemRunner::on_the_terminal();
+    assert_eq!(
+        patient.run("sh", &["-c", "sleep 0.2; echo done"], None),
+        Ok("done\n".to_string())
+    );
+}
+
+#[test]
+fn a_program_stopped_by_ctrl_c_was_cancelled() {
+    let error = runner().run("sh", &["-c", "echo oops >&2; kill -INT $$"], None);
+    assert_eq!(error, Err("`sh` was cancelled".to_string()));
+}
+
+#[test]
+fn a_background_program_has_its_own_process_group() {
+    // `ps -o pgid= -p $$` prints the shell's group; `$$` is its own id when it leads one.
+    let output = runner()
+        .run("sh", &["-c", "echo $$; ps -o pgid= -p $$"], None)
+        .unwrap();
+    let ids: Vec<&str> = output.split_whitespace().collect();
+    assert_eq!(ids[0], ids[1]);
+}
+
+#[test]
+fn a_program_on_the_terminal_shares_prvs_process_group() {
+    let output = SystemRunner::on_the_terminal()
+        .run("sh", &["-c", "echo $$; ps -o pgid= -p $$"], None)
+        .unwrap();
+    let ids: Vec<&str> = output.split_whitespace().collect();
+    assert_ne!(ids[0], ids[1]);
+}
+
+#[test]
 fn a_program_running_too_long_is_killed() {
     let quick = SystemRunner::new(Duration::from_millis(100));
     let start = Instant::now();

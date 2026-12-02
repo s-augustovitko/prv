@@ -1,5 +1,5 @@
 use super::*;
-use crate::github::Source;
+use crate::github::source::Source;
 use std::collections::HashSet;
 use std::sync::atomic::Ordering;
 
@@ -9,7 +9,7 @@ use crate::app::test_helpers::{
     app, grouped, groups_reply, loaded, open, press, press_with, review, review_mut, sample_pr,
 };
 use crate::app::{Effect, Focus, Loading, Screen};
-use crate::github::PrArg;
+use crate::github::source::PrArg;
 use crate::review::Row;
 use crate::test_support::{TempDir, pr_ref};
 use crate::worker::WorkerMessage;

@@ -7,7 +7,7 @@ No-op detection uses Ollama's [Clef](https://ollama.com/library/clef) decision m
 ## Requirements
 
 - Rust (edition 2024): run `mise install` to get the pinned toolchain from `mise.toml`, or use any Rust 1.88+
-- [`gh`](https://cli.github.com/), logged in (`gh auth login`)
+- Optional: [`gh`](https://cli.github.com/), logged in (`gh auth login`). It is needed for PRs and approving them; `prv .` works without it
 - Ollama with Clef: run `ollama pull clef` for local use, or have an Ollama Cloud API key
 - Optional, for AI grouping: the [`claude`](https://claude.com/claude-code) CLI, logged in, or any AI provider with an OpenAI-compatible API (see `GROUPING_PROVIDER` below)
 
@@ -30,8 +30,11 @@ cp .example.env ~/.config/prv/.env
 
 Edit `~/.config/prv/.env`:
 
-- `OLLAMA_DEFAULT`: `local` or `cloud`, the mode prv starts in
-- `OLLAMA_API_KEY`: your Ollama Cloud key, only needed for cloud mode
+- `OLLAMA_DEFAULT`: `local` or `cloud`, which Ollama prv uses
+- `OLLAMA_LOCAL_HOST`: the address of the local Ollama, `http://localhost:11434` by default
+- `OLLAMA_CLOUD_HOST`: the address of Ollama Cloud, `https://ollama.com` by default
+- `OLLAMA_API_KEY`: your Ollama Cloud key, only needed (and only sent) with `OLLAMA_DEFAULT=cloud`
+- `OLLAMA_MODEL`: the Ollama model that checks the hunks, `clef` by default
 - `NOOP_THRESHOLD`: how sure (in %, above 0 and up to 100) Clef must be that a hunk is a no-op to move it to the No-ops tab, 95 by default
 - `WARNING_THRESHOLD`: from how sure (in %) a hunk is marked as probably a no-op, staying in its tab; 90 by default (or `NOOP_THRESHOLD` if that is lower), and at most `NOOP_THRESHOLD`
 - `GROUPING_PROVIDER`: what groups files with `g`: `claude` (the default, the `claude` CLI) or `openai`, any server with the OpenAI chat completions API, like OpenAI, OpenRouter, Gemini or a local Ollama
@@ -57,7 +60,11 @@ prv <number>        # open a PR in the current repo
 prv .               # review the uncommitted changes of the repo you are in
 ```
 
-`prv .` shows everything not committed yet, staged or not (`git diff HEAD`), plus the untracked files when there are any. Untracked files are treated like any change: their contents are checked by Clef (on Ollama Cloud in cloud mode) and sent to the grouping AI, so keep secrets out of them or in `.gitignore`. To keep a missing `.gitignore` from flooding prv, how many untracked files are read is limited (`MAX_UNTRACKED_*` above).
+`prv .` shows everything not committed yet, staged or not (`git diff HEAD`), plus the untracked files when there are any. Untracked files are treated like any change: their contents are checked by Clef (on Ollama Cloud with `OLLAMA_DEFAULT=cloud`) and sent to the grouping AI, so keep secrets out of them or in `.gitignore`. To keep a missing `.gitignore` from flooding prv, how many untracked files are read is limited (`MAX_UNTRACKED_*` above).
+
+In the file list, `[x]` is a fully staged file, `[~]` a partly staged one and `[ ]` an unstaged one; a red `!` marks a file in conflict until it is staged.
+
+While a commit, pull or push runs, prv steps aside and gives git the terminal, so an SSH passphrase, a new host's fingerprint, a password or a signing PIN can be typed as usual; prv comes back when git is done. Ctrl-C there cancels only git, and prv stays open.
 
 Press `?` inside the app to see every key. The main ones:
 
@@ -67,21 +74,24 @@ Press `?` inside the app to see every key. The main ones:
 | `j` / `k`, arrow keys | move or scroll |
 | `h` / `l` | focus the file list or the diff |
 | `<` / `>` | scroll the diff sideways |
-| `space` | mark a file (or folder, or group) as reviewed |
+| `space` | mark a file (or folder, or group) as reviewed; in `prv .` it stages or unstages it (not while the file still has conflict markers) |
 | `g` | group files with AI, or ungroup |
 | `G` | ask the AI to group files again, replacing the saved groups |
 | `Enter` | collapse or expand the selected folder or group |
-| `u` | jump to the next unreviewed file |
+| `u` | jump to the next unreviewed file; in `prv .`: next unstaged file |
 | `/` | search the diff (in the PR list: filter PRs) |
 | `n` / `N` | next / previous search match |
-| `r` | refresh the PR or local changes |
-| `R` | check unchecked hunks again (after an Ollama error) |
+| `r` | refresh the PR or local changes; hunks whose check failed stay unchecked |
+| `R` | check unchecked hunks again (after an Ollama error, also after a refresh) |
+| `C` | commit the staged files (`prv .` only) |
+| `p` / `P` | `git pull` / `git push` (`prv .` only) |
+| `A` | approve the PR, after a `y` to confirm (PRs only, needs `gh`) |
 | `o` | open the PR in the browser (not for local changes) |
-| `Esc` | clear the search, or go back to the PR list (also from an error, or while a PR loads) |
+| `Esc` | clear the search, or go back to the PR list (also from an error, or while a PR loads); without `gh` it quits |
 | click | switch tab, select a file, focus a panel; click a selected folder or group to collapse or expand it |
+| double click | on a file, the same as `space` |
 | mouse wheel | move in the file list, scroll the diff |
-| `c` | switch between local and cloud |
-| `q` | quit |
+| `q` | quit; while a git command or approval runs, it (and Ctrl-C) asks you to wait instead, so git is never stopped halfway |
 
 ## Development
 

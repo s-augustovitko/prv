@@ -11,6 +11,7 @@ mod local;
 mod review;
 mod runner;
 mod store;
+mod terminal;
 mod ui;
 mod verdict;
 mod worker;
@@ -21,17 +22,23 @@ mod test_support;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Sender};
-use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::app::{App, Effect};
 use crate::clef::{CLEF_TIMEOUT, ClefClient};
 use crate::config::{Config, user_env_path};
-use crate::github::{PrArg, fetch_pull_request, list_my_prs, open_in_browser, parse_pr_arg};
+use crate::github::actions::{approve, gh_installed, open_in_browser};
+use crate::github::source::PrArg;
+use crate::github::{fetch_pull_request, list_my_prs, parse_pr_arg};
 use crate::grouping::request_groups;
+use crate::local::actions::{GitAction, run_git_action};
 use crate::local::fetch_local_changes;
 use crate::runner::{COMMAND_TIMEOUT, CommandRunner, SystemRunner};
 use crate::store::{Store, data_dir, unix_now};
+use crate::terminal::{
+    quit_on_hangup, quit_requested, quit_when_the_terminal_closes, restore_terminal_on_main_panic,
+    stop_ctrl_c_while_git_runs, with_screen_released,
+};
 use crate::worker::{CheckFn, TASK_CRASHED, WorkerMessage, spawn_clef_checks, spawn_task};
 use ratatui::crossterm::event::{
     self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind, MouseButton, MouseEventKind,
@@ -67,14 +74,21 @@ fn main() -> ExitCode {
 
     let store = Store::new(dir);
     store.prune(unix_now());
-    let mut app = App::new(config.clone(), store);
-    let (tx, rx) = mpsc::channel();
     let system_runner = Arc::new(SystemRunner::new(COMMAND_TIMEOUT));
     let runner: Arc<dyn CommandRunner> = Arc::<SystemRunner>::clone(&system_runner);
+    let mut app = App::new(config.clone(), store, gh_installed(runner.as_ref()));
+    if let Err(error) = stop_ctrl_c_while_git_runs() {
+        app.status = error;
+    }
+    if let Err(error) = quit_on_hangup() {
+        app.status = error;
+    }
+    let (tx, rx) = mpsc::channel();
     let mut terminal = ratatui::init();
     // Without mouse capture the app still works with keys only.
     let _ = execute!(std::io::stdout(), EnableMouseCapture);
     restore_terminal_on_main_panic(Arc::clone(&system_runner));
+    quit_when_the_terminal_closes(Arc::clone(&system_runner));
     let result = run(&mut terminal, &mut app, &config, &runner, pr_arg, &tx, &rx);
     system_runner.stop_all();
     app.shutdown();
@@ -84,20 +98,6 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => fail(&error.to_string()),
     }
-}
-
-/// On a crash of the main thread, stops the programs prv started, releases the mouse (ratatui's
-/// hook does not) and lets ratatui restore the terminal. Background threads catch their own
-/// crashes and report them as errors, so the app keeps running and its terminal must stay.
-fn restore_terminal_on_main_panic(runner: Arc<SystemRunner>) {
-    let restore_terminal = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        if thread::current().name() == Some("main") {
-            runner.stop_all();
-            let _ = execute!(std::io::stdout(), DisableMouseCapture);
-            restore_terminal(info);
-        }
-    }));
 }
 
 fn fail(message: &str) -> ExitCode {
@@ -117,8 +117,15 @@ fn run(
     let mut effects = app.start(pr_arg);
     let mut dirty = true;
     loop {
-        if !execute_all(effects, app, config, runner, tx) {
+        if quit_requested() {
             return Ok(());
+        }
+        for effect in effects {
+            if let Some((root, action)) = git_for_the_terminal(&effect) {
+                run_git_on_the_terminal(terminal, root, action, tx)?;
+            } else if !execute(effect, app, config, runner, tx) {
+                return Ok(());
+            }
         }
         if dirty {
             // The app needs the size the frame is drawn at, to keep the selection on screen.
@@ -135,7 +142,7 @@ fn run(
                     dirty = true;
                 }
                 Event::Mouse(mouse) if mouse.kind == MouseEventKind::Down(MouseButton::Left) => {
-                    effects.extend(app.handle_click(mouse.column, mouse.row));
+                    effects.extend(app.handle_click(mouse.column, mouse.row, Instant::now()));
                     dirty = true;
                 }
                 Event::Mouse(mouse) if mouse.kind == MouseEventKind::ScrollDown => {
@@ -157,19 +164,31 @@ fn run(
     }
 }
 
-/// Returns false when any effect asks to quit.
-fn execute_all(
-    effects: Vec<Effect>,
-    app: &App,
-    config: &Config,
-    runner: &Arc<dyn CommandRunner>,
-    tx: &Sender<WorkerMessage>,
-) -> bool {
-    effects
-        .into_iter()
-        .all(|effect| execute(effect, app, config, runner, tx))
+/// The git command of `effect` when it may ask on the terminal, so it runs in the foreground.
+fn git_for_the_terminal(effect: &Effect) -> Option<(&str, &GitAction)> {
+    match effect {
+        Effect::Git { root, action } if action.may_prompt() => Some((root, action)),
+        _ => None,
+    }
 }
 
+/// Runs git in the foreground, so it can ask on the terminal, and reports how it went.
+fn run_git_on_the_terminal(
+    terminal: &mut ratatui::DefaultTerminal,
+    root: &str,
+    action: &GitAction,
+    tx: &Sender<WorkerMessage>,
+) -> std::io::Result<()> {
+    // The user may take any time to answer, so git has no timeout here.
+    let result = with_screen_released(terminal, || {
+        run_git_action(&SystemRunner::on_the_terminal(), root, action)
+    })
+    .map_err(std::io::Error::other)?;
+    let _ = tx.send(WorkerMessage::ActionDone(result));
+    Ok(())
+}
+
+/// Returns false when the effect asks to quit.
 fn execute(
     effect: Effect,
     app: &App,
@@ -204,15 +223,11 @@ fn execute(
                 },
             );
         }
-        Effect::CheckHunks { provider, jobs } => {
-            let client = ClefClient::new(
-                config.host(provider),
-                config.api_key_for(provider),
-                &config.model,
-                CLEF_TIMEOUT,
-            );
+        Effect::CheckHunks { jobs } => {
+            let client =
+                ClefClient::new(&config.host, &config.api_key, &config.model, CLEF_TIMEOUT);
             let check: CheckFn = Arc::new(move |path, hunk| client.noop_probability(path, hunk));
-            let slots = app.check_slots(provider);
+            let slots = app.check_slots();
             spawn_clef_checks(&check, jobs, &app.generation, slots, tx);
         }
         Effect::Group {
@@ -243,6 +258,20 @@ fn execute(
                 tx.clone(),
                 move || WorkerMessage::BrowserOpened(open_in_browser(runner.as_ref(), &pr)),
                 WorkerMessage::BrowserOpened(Err(TASK_CRASHED.into())),
+            );
+        }
+        Effect::Git { root, action } => {
+            spawn_task(
+                tx.clone(),
+                move || WorkerMessage::ActionDone(run_git_action(runner.as_ref(), &root, &action)),
+                WorkerMessage::ActionDone(Err(TASK_CRASHED.into())),
+            );
+        }
+        Effect::Approve(pr) => {
+            spawn_task(
+                tx.clone(),
+                move || WorkerMessage::ActionDone(approve(runner.as_ref(), &pr)),
+                WorkerMessage::ActionDone(Err(TASK_CRASHED.into())),
             );
         }
     }
