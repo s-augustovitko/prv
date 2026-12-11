@@ -3,6 +3,7 @@ mod category;
 mod clef;
 mod config;
 mod diff;
+mod effects;
 mod github;
 mod grouping;
 mod hashing;
@@ -25,21 +26,19 @@ use std::sync::mpsc::{self, Sender};
 use std::time::{Duration, Instant};
 
 use crate::app::{App, Effect};
-use crate::clef::{CLEF_TIMEOUT, ClefClient};
 use crate::config::{Config, user_env_path};
-use crate::github::actions::{approve, gh_installed, open_in_browser};
+use crate::effects::execute;
+use crate::github::actions::gh_installed;
+use crate::github::parse_pr_arg;
 use crate::github::source::PrArg;
-use crate::github::{fetch_pull_request, list_my_prs, parse_pr_arg};
-use crate::grouping::request_groups;
 use crate::local::actions::{GitAction, run_git_action};
-use crate::local::fetch_local_changes;
 use crate::runner::{COMMAND_TIMEOUT, CommandRunner, SystemRunner};
 use crate::store::{Store, data_dir, unix_now};
 use crate::terminal::{
     quit_on_hangup, quit_requested, quit_when_the_terminal_closes, restore_terminal_on_main_panic,
     stop_ctrl_c_while_git_runs, with_screen_released,
 };
-use crate::worker::{CheckFn, TASK_CRASHED, WorkerMessage, spawn_clef_checks, spawn_task};
+use crate::worker::WorkerMessage;
 use ratatui::crossterm::event::{
     self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind, MouseButton, MouseEventKind,
 };
@@ -74,7 +73,9 @@ fn main() -> ExitCode {
 
     let store = Store::new(dir);
     store.prune(unix_now());
-    let system_runner = Arc::new(SystemRunner::new(COMMAND_TIMEOUT));
+    let system_runner = Arc::new(
+        SystemRunner::new(COMMAND_TIMEOUT).with_program_timeout("claude", config.grouping_timeout),
+    );
     let runner: Arc<dyn CommandRunner> = Arc::<SystemRunner>::clone(&system_runner);
     let mut app = App::new(config.clone(), store, gh_installed(runner.as_ref()));
     if let Err(error) = stop_ctrl_c_while_git_runs() {
@@ -186,96 +187,6 @@ fn run_git_on_the_terminal(
     .map_err(std::io::Error::other)?;
     let _ = tx.send(WorkerMessage::ActionDone(result));
     Ok(())
-}
-
-/// Returns false when the effect asks to quit.
-fn execute(
-    effect: Effect,
-    app: &App,
-    config: &Config,
-    runner: &Arc<dyn CommandRunner>,
-    tx: &Sender<WorkerMessage>,
-) -> bool {
-    let runner = Arc::clone(runner);
-    match effect {
-        Effect::Quit => return false,
-        Effect::ListPrs => {
-            spawn_task(
-                tx.clone(),
-                move || WorkerMessage::PrList(list_my_prs(runner.as_ref())),
-                WorkerMessage::PrList(Err(TASK_CRASHED.into())),
-            );
-        }
-        Effect::OpenPr { arg, request } => {
-            let limits = config.untracked_limits;
-            spawn_task(
-                tx.clone(),
-                move || WorkerMessage::PrLoaded {
-                    request,
-                    result: match arg {
-                        PrArg::Local => fetch_local_changes(runner.as_ref(), limits),
-                        _ => fetch_pull_request(runner.as_ref(), &arg),
-                    },
-                },
-                WorkerMessage::PrLoaded {
-                    request,
-                    result: Err(TASK_CRASHED.into()),
-                },
-            );
-        }
-        Effect::CheckHunks { jobs } => {
-            let client =
-                ClefClient::new(&config.host, &config.api_key, &config.model, CLEF_TIMEOUT);
-            let check: CheckFn = Arc::new(move |path, hunk| client.noop_probability(path, hunk));
-            let slots = app.check_slots();
-            spawn_clef_checks(&check, jobs, &app.generation, slots, tx);
-        }
-        Effect::Group {
-            request,
-            pr_key,
-            files,
-        } => {
-            spawn_task(
-                tx.clone(),
-                {
-                    let pr_key = pr_key.clone();
-                    let (grouping, limits) = (config.grouping.clone(), config.prompt_limits);
-                    move || WorkerMessage::Grouped {
-                        request,
-                        pr_key,
-                        result: request_groups(&grouping, runner.as_ref(), &files, limits),
-                    }
-                },
-                WorkerMessage::Grouped {
-                    request,
-                    pr_key,
-                    result: Err(TASK_CRASHED.into()),
-                },
-            );
-        }
-        Effect::OpenInBrowser(pr) => {
-            spawn_task(
-                tx.clone(),
-                move || WorkerMessage::BrowserOpened(open_in_browser(runner.as_ref(), &pr)),
-                WorkerMessage::BrowserOpened(Err(TASK_CRASHED.into())),
-            );
-        }
-        Effect::Git { root, action } => {
-            spawn_task(
-                tx.clone(),
-                move || WorkerMessage::ActionDone(run_git_action(runner.as_ref(), &root, &action)),
-                WorkerMessage::ActionDone(Err(TASK_CRASHED.into())),
-            );
-        }
-        Effect::Approve(pr) => {
-            spawn_task(
-                tx.clone(),
-                move || WorkerMessage::ActionDone(approve(runner.as_ref(), &pr)),
-                WorkerMessage::ActionDone(Err(TASK_CRASHED.into())),
-            );
-        }
-    }
-    true
 }
 
 #[cfg(test)]

@@ -1,5 +1,7 @@
+use std::time::Duration;
+
 use super::*;
-use crate::test_support::{TempDir, vars};
+use crate::test_support::{TempDir, strings, vars};
 
 #[test]
 fn provider_has_a_label() {
@@ -270,6 +272,7 @@ fn an_openai_grouping_provider_needs_a_url_and_a_model() {
             url: "http://localhost:11434/v1".to_string(),
             api_key: String::new(),
             model: "llama3".to_string(),
+            timeout: DEFAULT_TIMEOUT,
         }
     );
     let missing_url = vars(&[("GROUPING_PROVIDER", "openai"), ("GROUPING_MODEL", "m")]);
@@ -350,6 +353,9 @@ fn limits_that_are_not_whole_numbers_above_0_are_errors() {
         "MAX_UNTRACKED_TOTAL_BYTES",
         "GROUPING_MAX_FILES",
         "GROUPING_MAX_CHARS",
+        "CLEF_WORKERS",
+        "CLEF_TIMEOUT_SECONDS",
+        "GROUPING_TIMEOUT_SECONDS",
     ];
     for key in keys {
         for value in ["0", "-5", "+5", "1.5", "10k", "99999999999999999999999"] {
@@ -359,5 +365,101 @@ fn limits_that_are_not_whole_numbers_above_0_are_errors() {
                 format!("{key} must be a whole number above 0, got {value:?}")
             );
         }
+    }
+}
+
+#[test]
+fn workers_timeouts_and_test_folders_default_when_missing() {
+    let config = Config::from_vars(|_| None).unwrap();
+    assert_eq!(config.clef_workers, 4);
+    assert_eq!(config.clef_timeout, Duration::from_secs(180));
+    assert_eq!(config.grouping_timeout, Duration::from_secs(180));
+    assert_eq!(config.test_folders, TestFolders::default());
+}
+
+#[test]
+fn workers_and_timeouts_are_read_from_the_vars() {
+    let config = Config::from_vars(vars(&[
+        ("CLEF_WORKERS", "1"),
+        ("CLEF_TIMEOUT_SECONDS", " 600 "),
+        ("GROUPING_TIMEOUT_SECONDS", "900"),
+    ]))
+    .unwrap();
+    assert_eq!(config.clef_workers, 1);
+    assert_eq!(config.clef_timeout, Duration::from_secs(600));
+    assert_eq!(config.grouping_timeout, Duration::from_secs(900));
+}
+
+#[test]
+fn the_openai_grouping_provider_gets_the_grouping_timeout() {
+    let config = Config::from_vars(vars(&[
+        ("GROUPING_PROVIDER", "openai"),
+        ("GROUPING_URL", "http://x/v1"),
+        ("GROUPING_MODEL", "m"),
+        ("GROUPING_TIMEOUT_SECONDS", "30"),
+    ]))
+    .unwrap();
+    let GroupingProvider::OpenAi { timeout, .. } = config.grouping else {
+        panic!("not openai: {:?}", config.grouping);
+    };
+    assert_eq!(timeout, Duration::from_secs(30));
+}
+
+#[test]
+fn test_folders_are_read_as_comma_separated_lists() {
+    let config = Config::from_vars(vars(&[
+        ("FUNCTIONAL_TEST_FOLDERS", "e2e, acceptance"),
+        ("BLACKBOX_TEST_FOLDERS", "black"),
+        ("UNIT_TEST_FOLDERS", "unit,specs"),
+        ("UNIT_TEST_SUFFIXES", "_check, .unit"),
+    ]))
+    .unwrap();
+    assert_eq!(
+        config.test_folders,
+        TestFolders {
+            functional: strings(&["e2e", "acceptance"]),
+            functional_top_level_guess: false,
+            blackbox: strings(&["black"]),
+            unit: strings(&["unit", "specs"]),
+            unit_suffixes: strings(&["_check", ".unit"]),
+        }
+    );
+}
+
+#[test]
+fn only_functional_test_folders_turns_off_the_top_level_guess() {
+    let config = Config::from_vars(vars(&[("UNIT_TEST_FOLDERS", "unit")])).unwrap();
+    assert!(config.test_folders.functional_top_level_guess);
+}
+
+#[test]
+fn test_folder_lists_without_names_or_with_paths_are_errors() {
+    for key in [
+        "FUNCTIONAL_TEST_FOLDERS",
+        "BLACKBOX_TEST_FOLDERS",
+        "UNIT_TEST_FOLDERS",
+        "UNIT_TEST_SUFFIXES",
+    ] {
+        for value in [",", ", ,", "src/e2e"] {
+            let error = Config::from_vars(vars(&[(key, value)])).unwrap_err();
+            assert_eq!(
+                error,
+                format!("{key} must be a comma-separated list of names without /, got {value:?}")
+            );
+        }
+    }
+}
+
+#[test]
+fn timeouts_over_a_day_are_errors() {
+    for key in ["CLEF_TIMEOUT_SECONDS", "GROUPING_TIMEOUT_SECONDS"] {
+        for value in ["86401", "18446744073709551615"] {
+            let error = Config::from_vars(vars(&[(key, value)])).unwrap_err();
+            assert_eq!(
+                error,
+                format!("{key} must be at most 86400 seconds (a day), got {value:?}")
+            );
+        }
+        assert!(Config::from_vars(vars(&[(key, "86400")])).is_ok(), "{key}");
     }
 }

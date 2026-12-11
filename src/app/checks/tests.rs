@@ -24,7 +24,8 @@ fn opening_a_pr_checks_every_hunk() {
         .collect();
     assert_eq!(indexes, [(0, 0), (0, 1), (1, 0), (3, 0)]);
     assert_eq!(jobs[0].hunk_text, "@@ -1 +1 @@\n-a\n+b");
-    assert!(jobs.iter().all(|job| job.generation == 1));
+    let generations: Vec<u64> = jobs.iter().map(|job| job.generation).collect();
+    assert_eq!(generations, [1, 1, 1, 1]);
     assert_eq!(review(&app).checking_progress(), (0, 4));
 }
 
@@ -427,6 +428,9 @@ fn opening_another_source_asks_about_failed_hunks_again() {
     let mut other = sample_pr();
     other.source = Source::Local("/repo".to_string());
     let effects = app.handle_message(loaded(&app, Ok(other)));
-    assert!(matches!(effects.as_slice(), [Effect::CheckHunks { jobs, .. }] if jobs.len() == 1));
+    let [Effect::CheckHunks { jobs, .. }, Effect::WatchFiles { .. }] = effects.as_slice() else {
+        panic!("{effects:?}");
+    };
+    assert_eq!(jobs.len(), 1);
     assert_eq!(review(&app).verdicts[0][0], Verdict::Checking);
 }

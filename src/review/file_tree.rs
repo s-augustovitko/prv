@@ -145,9 +145,8 @@ impl ReviewState {
     }
 }
 
-/// The rows of a tree of `files` (index and path), starting at `depth`: in each folder its
-/// folders come first, then its files, both sorted by name. A folder whose only child is a
-/// folder shares its row, like `src/app`.
+/// The rows of a tree of `files` (index and path) from `depth`: folders, then files, each sorted
+/// by name. A folder whose only child is a folder shares its row, like `src/app`.
 fn file_tree(
     files: &[(usize, &str)],
     group: Option<usize>,
@@ -226,9 +225,8 @@ impl Tree<'_> {
     }
 }
 
-/// The rows whose collapsing hides the files of `tree_row`: its own row, and for a merged
-/// folder row every folder it stands for, like `src` and `src/app` for `src/app`. The rows
-/// change their merging when files come and go, and this keeps them collapsed.
+/// The rows whose collapsing hides `tree_row`'s files: its own, and every folder a merged row
+/// stands for (`src` and `src/app` for `src/app`), so it stays collapsed when merging changes.
 fn collapse_keys(tree_row: &TreeRow) -> Vec<Row> {
     let Row::Folder { group, path } = &tree_row.row else {
         return vec![tree_row.row.clone()];

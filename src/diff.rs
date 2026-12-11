@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 const FILE_START: &str = "diff --git ";
 const HUNK_START: &str = "@@";
 const TAB_SPACES: &str = "    ";
@@ -70,13 +72,24 @@ impl Hunk {
             .saturating_sub(1)
     }
 
+    /// The old and new lines of a `@@ -a,b +c,d @@` header. An empty range covers the line it
+    /// follows, so an insertion still touches the hunks around it.
+    pub fn line_ranges(&self) -> Option<(Range<usize>, Range<usize>)> {
+        let mut ranges = self.header.strip_prefix(HUNK_START)?.split_whitespace();
+        let range = |text: Option<&str>, sign: char| -> Option<Range<usize>> {
+            let text = text?.strip_prefix(sign)?;
+            let (start, count) = text.split_once(',').unwrap_or((text, "1"));
+            let start: usize = start.parse().ok()?;
+            let count: usize = count.parse().ok()?;
+            Some(start..start + count.max(1))
+        };
+        Some((range(ranges.next(), '-')?, range(ranges.next(), '+')?))
+    }
+
     /// `a` and `c` from a `@@ -a,b +c,d @@` header.
     fn first_line_numbers(&self) -> Option<(usize, usize)> {
-        let mut ranges = self.header.strip_prefix(HUNK_START)?.split_whitespace();
-        let start = |range: Option<&str>, sign: char| -> Option<usize> {
-            range?.strip_prefix(sign)?.split(',').next()?.parse().ok()
-        };
-        Some((start(ranges.next(), '-')?, start(ranges.next(), '+')?))
+        let (old, new) = self.line_ranges()?;
+        Some((old.start, new.start))
     }
 }
 
@@ -95,10 +108,17 @@ pub struct FileDiff {
     pub path: String,
     pub old_path: Option<String>,
     pub content: FileContent,
-    /// What identifies the new content of a binary or too large file: its new blob id, from git's
-    /// `index` line, the files API `sha` or `git hash-object` for an untracked file, cut to
-    /// `BLOB_ID_LENGTH`. Marks use it to notice that such a file changed.
+    /// The new blob id of a binary or too large file, cut to `BLOB_ID_LENGTH`, so its mark notices
+    /// when it changes. From git's `index` line, the files API `sha` or `git hash-object`.
     pub content_id: Option<String>,
+}
+
+/// Local changes only: a partly staged file's staged hunks (`git diff --cached`) and unstaged
+/// ones (`git diff`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct StagedSplit {
+    pub staged: Vec<Hunk>,
+    pub unstaged: Vec<Hunk>,
 }
 
 /// Parses the output of `gh pr diff` or `git diff`.
@@ -164,9 +184,8 @@ fn parse_file_block(block: &[&str]) -> FileDiff {
     } else {
         FileContent::NoTextChanges
     };
-    // Only a binary file is told apart by its blob id: a hunked file is told apart by its hunks
-    // (blob ids change on every rebase), and a rename by its paths. A mode change has no id
-    // either, so changing a file's mode again does not clear its mark.
+    // Only binary files keep their blob id: hunks and paths tell other files apart, and blob ids
+    // change on every rebase. A mode change has no id, so changing it again keeps its mark.
     let content_id = match content {
         FileContent::Binary => header_value("index ").and_then(|index| new_blob_id(&index)),
         _ => None,

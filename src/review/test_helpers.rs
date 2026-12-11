@@ -1,3 +1,4 @@
+use crate::category::TestFolders;
 use crate::diff::FileContent;
 use crate::github::PullRequest;
 use crate::review::ReviewState;
@@ -42,5 +43,5 @@ pub(super) fn state_with(change: impl FnOnce(&mut PullRequest)) -> ReviewState {
         vec![Verdict::NoOp],
     ];
     change(&mut pr);
-    ReviewState::new(pr, verdicts, Marks::new())
+    ReviewState::new(pr, verdicts, Marks::new(), &TestFolders::default())
 }

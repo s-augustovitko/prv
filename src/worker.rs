@@ -7,8 +7,8 @@ use std::thread::{self, JoinHandle};
 
 use crate::github::{PrListing, PullRequest};
 use crate::grouping::Group;
+use crate::local::watch::Change;
 
-const CLEF_WORKERS: usize = 4;
 /// Reported when a task panics, so nothing waits forever for its result.
 pub const TASK_CRASHED: &str = "the task crashed";
 
@@ -26,7 +26,7 @@ pub struct HunkJob {
 pub enum WorkerMessage {
     PrLoaded {
         request: u64,
-        result: Result<PullRequest, String>,
+        result: Result<Box<PullRequest>, String>,
     },
     PrList(Result<PrListing, String>),
     HunkChecked {
@@ -41,23 +41,33 @@ pub enum WorkerMessage {
     BrowserOpened(Result<(), String>),
     /// A git command or an approval finished; `Ok` is the text for the status bar.
     ActionDone(Result<String, String>),
+    /// Files of the local changes changed, or watching them failed.
+    FilesChanged(Result<Change, String>),
 }
 
 /// Clef checks allowed to run at once against one host across every batch, so a refresh while
-/// checks run never sends it more than `CLEF_WORKERS` requests.
-#[derive(Default)]
+/// checks run never sends it more than `limit` requests.
 pub struct CheckSlots {
+    limit: usize,
     taken: Mutex<usize>,
     freed: Condvar,
 }
 
 impl CheckSlots {
+    pub fn new(limit: usize) -> CheckSlots {
+        CheckSlots {
+            limit,
+            taken: Mutex::new(0),
+            freed: Condvar::new(),
+        }
+    }
+
     /// Waits for a free slot; it is freed again when the returned guard is dropped.
     fn take(&self) -> TakenSlot<'_> {
         let taken = self.taken.lock().unwrap_or_else(PoisonError::into_inner);
         let mut taken = self
             .freed
-            .wait_while(taken, |taken| *taken >= CLEF_WORKERS)
+            .wait_while(taken, |taken| *taken >= self.limit)
             .unwrap_or_else(PoisonError::into_inner);
         *taken += 1;
         TakenSlot(self)
@@ -94,7 +104,7 @@ pub fn spawn_clef_checks(
     slots: &Arc<CheckSlots>,
     tx: &Sender<WorkerMessage>,
 ) -> Vec<JoinHandle<()>> {
-    let worker_count = CLEF_WORKERS.min(jobs.len());
+    let worker_count = slots.limit.min(jobs.len());
     let queue = Arc::new(Mutex::new(VecDeque::from(jobs)));
     std::iter::repeat_with(|| {
         let queue = Arc::clone(&queue);

@@ -6,6 +6,7 @@ rust-version = "1.88"
 
 [dependencies]
 dotenvy = "0.15"
+notify = "9"
 ratatui = "0.30"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

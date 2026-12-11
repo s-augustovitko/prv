@@ -52,6 +52,19 @@ fn a_program_running_too_long_is_killed() {
 }
 
 #[test]
+fn a_program_with_its_own_timeout_uses_it_instead_of_the_runners() {
+    let runner = SystemRunner::new(Duration::from_secs(10))
+        .with_program_timeout("sleep", Duration::from_millis(100));
+    let error = runner.run("sleep", &["5"], None).unwrap_err();
+    assert_eq!(error, "`sleep` did not finish within 100ms");
+    assert_eq!(
+        runner.run("sh", &["-c", "sleep 0.2; echo done"], None),
+        Ok("done\n".to_string()),
+        "other programs keep the runner's timeout"
+    );
+}
+
+#[test]
 fn large_output_does_not_block() {
     let output = runner()
         .run("sh", &["-c", "head -c 300000 /dev/zero | tr '\\0' x"], None)

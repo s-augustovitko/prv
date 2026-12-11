@@ -194,7 +194,7 @@ fn a_late_refresh_does_not_replace_another_pr() {
     app.handle_message(loaded(&app, Ok(other)));
     app.handle_message(WorkerMessage::PrLoaded {
         request: stale_request,
-        result: Ok(sample_pr()),
+        result: Ok(Box::new(sample_pr())),
     });
     assert_eq!(review(&app).pr().source, Source::Pr(summary(8).pr));
 }
@@ -207,7 +207,7 @@ fn a_late_refresh_after_going_back_is_dropped() {
     press(&mut app, KeyCode::Char('r'));
     let stale_request = app.pr_request;
     press(&mut app, KeyCode::Esc);
-    for result in [Ok(sample_pr()), Err("timeout".to_string())] {
+    for result in [Ok(Box::new(sample_pr())), Err("timeout".to_string())] {
         app.handle_message(WorkerMessage::PrLoaded {
             request: stale_request,
             result,

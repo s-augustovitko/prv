@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -53,6 +54,8 @@ pub enum GroupingProvider {
         url: String,
         api_key: String,
         model: String,
+        /// How long the API may take to answer.
+        timeout: Duration,
     },
 }
 
@@ -65,11 +68,13 @@ impl std::fmt::Debug for GroupingProvider {
                 url,
                 api_key,
                 model,
+                timeout,
             } => f
                 .debug_struct("OpenAi")
                 .field("url", url)
                 .field("api_key", &if api_key.is_empty() { "empty" } else { "set" })
                 .field("model", model)
+                .field("timeout", timeout)
                 .finish(),
         }
     }
@@ -126,7 +131,8 @@ pub fn request_groups(
             url,
             api_key,
             model,
-        } => groups_from_api(url, api_key, model, &prompt),
+            timeout,
+        } => groups_from_api(url, api_key, model, *timeout, &prompt),
     }
 }
 

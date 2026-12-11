@@ -1,6 +1,8 @@
-use crate::diff::FileContent;
+use std::collections::HashMap;
+
+use crate::diff::{FileContent, StagedSplit};
 use crate::review::test_helpers::{BINARY, CODE, FORMATTING, FUNCTIONAL, UNIT, state, state_with};
-use crate::review::{DiffLine, Tab};
+use crate::review::{DiffLine, ReviewState, Stage, Tab};
 use crate::test_support::{group, hunk};
 use crate::verdict::Verdict;
 
@@ -197,4 +199,153 @@ fn warned_hunks_stay_with_the_real_changes() {
         1 + 2 + 1 + 2 + 1,
         "two hunks and the marker"
     );
+}
+
+/// The sample review with `src/a.rs` partly staged: one hunk staged, two unstaged.
+fn partly_staged_state() -> ReviewState {
+    let mut state = state_with(|pr| {
+        let split = StagedSplit {
+            staged: vec![hunk("@@ -1 +1 @@", &["-a", "+b"])],
+            unstaged: vec![
+                hunk("@@ -9 +9 @@", &["- x", "+x"]),
+                hunk("@@ -20 +20 @@", &["+found"]),
+            ],
+        };
+        pr.split_hunks = HashMap::from([("src/a.rs".to_string(), split)]);
+    });
+    state.selected = 1;
+    state
+}
+
+#[test]
+fn a_partly_staged_file_shows_its_staged_then_its_unstaged_changes() {
+    let state = partly_staged_state();
+    assert_eq!(
+        state.diff_layout(),
+        [
+            DiffLine::HiddenNote(1),
+            DiffLine::StageTitle(Stage::Staged),
+            DiffLine::StageHeader(CODE, Stage::Staged, 0),
+            DiffLine::StageBody(CODE, Stage::Staged, 0, 0),
+            DiffLine::StageBody(CODE, Stage::Staged, 0, 1),
+            DiffLine::StageTitle(Stage::Unstaged),
+            DiffLine::StageHeader(CODE, Stage::Unstaged, 1),
+            DiffLine::StageBody(CODE, Stage::Unstaged, 1, 0),
+        ],
+        "the unstaged no-op is hidden, the change no hunk explains is shown"
+    );
+}
+
+#[test]
+fn the_noops_tab_shows_only_the_staged_and_unstaged_no_ops() {
+    let mut state = partly_staged_state();
+    state.tab = Tab::NoOps;
+    assert_eq!(state.selected_files(), [CODE]);
+    assert_eq!(
+        state.diff_layout(),
+        [
+            DiffLine::StageTitle(Stage::Staged),
+            DiffLine::StageTitle(Stage::Unstaged),
+            DiffLine::StageHeader(CODE, Stage::Unstaged, 0),
+            DiffLine::StageBody(CODE, Stage::Unstaged, 0, 0),
+            DiffLine::StageBody(CODE, Stage::Unstaged, 0, 1),
+        ]
+    );
+}
+
+#[test]
+fn a_staged_or_unstaged_hunk_keeps_the_note_of_the_hunk_it_belongs_to() {
+    let mut state = partly_staged_state();
+    state.verdicts[CODE] = vec![
+        Verdict::Unchecked("offline".to_string()),
+        Verdict::NoOpWithWarning,
+    ];
+    assert_eq!(
+        state.diff_layout(),
+        [
+            DiffLine::StageTitle(Stage::Staged),
+            DiffLine::StageHeader(CODE, Stage::Staged, 0),
+            DiffLine::StageBody(CODE, Stage::Staged, 0, 0),
+            DiffLine::StageBody(CODE, Stage::Staged, 0, 1),
+            DiffLine::Marker(CODE, 0),
+            DiffLine::StageTitle(Stage::Unstaged),
+            DiffLine::StageHeader(CODE, Stage::Unstaged, 0),
+            DiffLine::StageBody(CODE, Stage::Unstaged, 0, 0),
+            DiffLine::StageBody(CODE, Stage::Unstaged, 0, 1),
+            DiffLine::Marker(CODE, 1),
+            DiffLine::StageHeader(CODE, Stage::Unstaged, 1),
+            DiffLine::StageBody(CODE, Stage::Unstaged, 1, 0),
+        ]
+    );
+}
+
+#[test]
+fn staged_hunks_match_old_lines_and_unstaged_hunks_match_new_lines() {
+    let state = state_with(|pr| {
+        pr.files[CODE].content = FileContent::Hunks(vec![
+            hunk("@@ -1,3 +1,4 @@", &["+new"]),
+            hunk("@@ -40,2 +41,2 @@", &["-a", "+b"]),
+        ]);
+        let split = StagedSplit {
+            // Old lines 40-41 only; its new lines 1-2 would match the first hunk.
+            staged: vec![hunk("@@ -40,2 +1,2 @@", &["-a", "+b"])],
+            // New lines 2-3 only; its old lines 40-41 would match the second hunk.
+            unstaged: vec![hunk("@@ -40,1 +2,2 @@", &["+new"])],
+        };
+        pr.split_hunks = HashMap::from([("src/a.rs".to_string(), split)]);
+    });
+    let staged = &state.stage_hunks(CODE, Stage::Staged)[0];
+    let unstaged = &state.stage_hunks(CODE, Stage::Unstaged)[0];
+    assert_eq!(state.combined_hunks_of(CODE, Stage::Staged, staged), [1]);
+    assert_eq!(
+        state.combined_hunks_of(CODE, Stage::Unstaged, unstaged),
+        [0]
+    );
+}
+
+#[test]
+fn hunks_without_line_ranges_match_no_hunk() {
+    let state = partly_staged_state();
+    let broken = hunk("@@ broken", &["+x"]);
+    assert_eq!(
+        state.combined_hunks_of(CODE, Stage::Staged, &broken),
+        Vec::<usize>::new()
+    );
+}
+
+#[test]
+fn a_partly_staged_side_without_changes_shows_only_its_title() {
+    let mut state = state_with(|pr| {
+        let split = StagedSplit {
+            staged: vec![hunk("@@ -1 +1 @@", &["+b"])],
+            unstaged: Vec::new(),
+        };
+        pr.split_hunks = HashMap::from([("src/a.rs".to_string(), split)]);
+    });
+    state.selected = 1;
+    assert_eq!(
+        state.diff_layout(),
+        [
+            DiffLine::HiddenNote(1),
+            DiffLine::StageTitle(Stage::Staged),
+            DiffLine::StageHeader(CODE, Stage::Staged, 0),
+            DiffLine::StageBody(CODE, Stage::Staged, 0, 0),
+            DiffLine::StageTitle(Stage::Unstaged),
+        ]
+    );
+}
+
+#[test]
+fn search_finds_lines_of_partly_staged_changes() {
+    let mut state = partly_staged_state();
+    state.search = "FOUND".to_string();
+    assert_eq!(state.search_matches(), [7]);
+    assert_eq!(state.diff_width(), "@@ -20 +20 @@".len());
+}
+
+#[test]
+fn stage_hunks_are_empty_for_a_file_that_is_not_partly_staged() {
+    let state = partly_staged_state();
+    assert_eq!(state.stage_hunks(UNIT, Stage::Staged), []);
+    assert_eq!(state.stage_hunks(CODE, Stage::Unstaged).len(), 2);
 }

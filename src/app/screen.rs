@@ -57,6 +57,10 @@ pub enum Effect {
         action: GitAction,
     },
     Approve(PrRef),
+    /// Watches the local changes at `root`, to refresh them when their files change.
+    WatchFiles {
+        root: String,
+    },
 }
 
 #[cfg(test)]

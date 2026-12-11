@@ -1,13 +1,15 @@
+use std::collections::HashMap;
+
 use super::*;
 use ratatui::style::{Color, Modifier, Style};
 
 use crate::app::{App, Screen};
-use crate::diff::FileContent;
+use crate::diff::{FileContent, StagedSplit};
 use crate::review::Tab;
 use crate::test_support::{TempDir, file, hunk};
 use crate::ui::test_helpers::{
-    app, diff_texts, draw_app, grouped, review_state_ref, review_state_with, reviewing, state_mut,
-    texts,
+    app, diff_texts, draw_app, grouped, local_review, review_state_ref, review_state_with,
+    reviewing, state_mut, texts,
 };
 use crate::verdict::Verdict;
 
@@ -343,4 +345,37 @@ fn unread_untracked_files_say_why() {
         description(&file("a", FileContent::NotRead)),
         "not read: over the untracked file limits, or unreadable"
     );
+}
+
+#[test]
+fn a_partly_staged_file_shows_staged_and_unstaged_sections() {
+    let dir = TempDir::new();
+    let mut app = local_review(&dir, |pr| {
+        let split = StagedSplit {
+            staged: vec![hunk("@@ -1 +1 @@", &["-old", "+new"])],
+            unstaged: vec![hunk("@@ -120 +120 @@", &["+second"])],
+        };
+        pr.split_hunks = HashMap::from([("src/b.rs".to_string(), split)]);
+    });
+    state_mut(&mut app).selected = 2;
+    assert_eq!(
+        diff_texts(&app, 10, 80),
+        [
+            "Staged changes",
+            "@@ -1 +1 @@",
+            "  1     │ -old",
+            "      1 │ +new",
+            "? unchecked: Ollama down",
+            "Unstaged changes",
+            "@@ -120 +120 @@",
+            "    120 │ +second",
+        ]
+    );
+    let screenshot = draw_app(&app, 100, 20);
+    assert_eq!(screenshot.style_of("Staged changes").fg, Some(Color::Green));
+    assert_eq!(
+        screenshot.style_of("Unstaged changes").fg,
+        Some(Color::Reset)
+    );
+    assert_eq!(screenshot.style_of("+second").fg, Some(Color::Green));
 }

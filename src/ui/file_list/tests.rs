@@ -51,7 +51,7 @@ fn files_hang_below_their_folder_with_its_review_state() {
     assert!(text.contains("│▼ [ ] src  0/2 "), "{text}");
     state_mut(&mut app).toggle_selected();
     let text = draw_app(&app, 100, 12).text();
-    assert!(text.contains("│▼ [ ] src  1/2 "), "{text}");
+    assert!(text.contains("│▼ [~] src  1/2 "), "{text}");
     state_mut(&mut app).selected = 0;
     state_mut(&mut app).toggle_selected();
     let text = draw_app(&app, 100, 12).text();
@@ -204,8 +204,8 @@ fn group_headings_are_colored_bars_with_a_tree_below_them() {
     state.toggle_selected();
     let screenshot = draw_app(&app, 100, 12);
     let text = screenshot.text();
-    assert!(text.contains("│▼ [ ] Core logic  1/2 "), "{text}");
-    assert!(text.contains("│    ▼ [ ] src  1/2 "), "{text}");
+    assert!(text.contains("│▼ [~] Core logic  1/2 "), "{text}");
+    assert!(text.contains("│    ▼ [~] src  1/2 "), "{text}");
     assert!(text.contains("│        [x] a.rs"), "{text}");
     assert!(text.contains("│        [ ] ? b.rs"), "{text}");
     assert!(text.contains("│▼ [ ] Assets  0/1 "), "{text}");
@@ -221,11 +221,11 @@ fn group_headings_are_colored_bars_with_a_tree_below_them() {
         Some(Color::Blue),
         "whole row"
     );
-    let folder = screenshot.style_of("▼ [ ] src");
+    let folder = screenshot.style_of("▼ [~] src");
     assert_eq!(
         (folder.fg, folder.bg),
-        (Some(Color::Reset), Some(Color::Reset)),
-        "folders are plain text"
+        (Some(Color::Yellow), Some(Color::Reset)),
+        "a partly reviewed folder is yellow"
     );
     assert!(!folder.add_modifier.contains(Modifier::BOLD));
 }
@@ -318,10 +318,48 @@ fn local_files_show_staged_partly_staged_and_unstaged_checkboxes() {
     assert!(text.contains("│    [x] a.rs"), "{text}");
     assert!(text.contains("│    [ ] ? b.rs"), "{text}");
     assert!(text.contains("│[~] logo.png"), "{text}");
-    assert!(
-        text.contains("│▼ [ ] src  1/2 "),
-        "folders keep their checkbox: {text}"
+    assert!(text.contains("│▼ [~] src  1/2 "), "{text}");
+}
+
+#[test]
+fn staged_rows_are_green_partly_staged_yellow_and_the_rest_in_the_base_color() {
+    let dir = TempDir::new();
+    let mut app = local_review(&dir, |pr| {
+        pr.partly_staged = HashSet::from(["logo.png".to_string()]);
+    });
+    // The focused selection is drawn bold, so the list is not focused.
+    app.focus = Focus::Diff;
+    let screenshot = draw_app(&app, 100, 12);
+    let fg_of = |text: &str| screenshot.style_of(text).fg;
+    assert_eq!(fg_of("[x] a.rs"), Some(Color::Green));
+    assert_eq!(fg_of("[~] logo.png"), Some(Color::Yellow));
+    assert_eq!(fg_of("[~] src"), Some(Color::Yellow));
+    assert_eq!(fg_of("[ ] ? b.rs"), Some(Color::Reset));
+    assert_eq!(
+        fg_of("? b.rs"),
+        Some(Color::Magenta),
+        "badges keep their color"
     );
+    for text in ["[x] a.rs", "[~] logo.png", "[~] src"] {
+        let bold = screenshot
+            .style_of(text)
+            .add_modifier
+            .contains(Modifier::BOLD);
+        assert!(!bold, "{text} is not bold");
+    }
+}
+
+#[test]
+fn reviewed_pr_files_and_folders_are_green() {
+    let dir = TempDir::new();
+    let mut app = reviewing(&dir);
+    state_mut(&mut app).toggle_selected();
+    state_mut(&mut app).selected = 0;
+    state_mut(&mut app).toggle_selected();
+    let screenshot = draw_app(&app, 100, 12);
+    assert_eq!(screenshot.style_of("[x] src").fg, Some(Color::Green));
+    assert_eq!(screenshot.style_of("[x] a.rs").fg, Some(Color::Green));
+    assert_eq!(screenshot.style_of("[ ] logo.png").fg, Some(Color::Reset));
 }
 
 #[test]

@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::category::{Category, categorize};
+use crate::category::{Category, TestFolders, categorize};
 use crate::diff::{FileContent, FileDiff, Hunk};
 use crate::github::PullRequest;
 use crate::grouping::Group;
@@ -13,8 +13,9 @@ mod marks;
 #[cfg(test)]
 mod test_helpers;
 
-pub use diff_layout::DiffLine;
+pub use diff_layout::{DiffLine, Stage};
 pub use file_tree::TreeRow;
+pub use marks::ReviewProgress;
 
 use marks::file_hash;
 
@@ -101,11 +102,23 @@ pub struct ReviewState {
     /// Per file, the hash a review mark must match: it changes only when the file's diff does.
     file_hashes: Vec<String>,
     file_index: HashMap<String, usize>,
+    /// Per file, the kind of change its path says it is.
+    categories: Vec<Category>,
 }
 
 impl ReviewState {
-    pub fn new(pr: PullRequest, verdicts: Vec<Vec<Verdict>>, marks: Marks) -> ReviewState {
+    pub fn new(
+        pr: PullRequest,
+        verdicts: Vec<Vec<Verdict>>,
+        marks: Marks,
+        test_folders: &TestFolders,
+    ) -> ReviewState {
         let file_hashes = pr.files.iter().map(file_hash).collect();
+        let categories = pr
+            .files
+            .iter()
+            .map(|file| categorize(&file.path, test_folders))
+            .collect();
         let file_index = pr
             .files
             .iter()
@@ -115,6 +128,7 @@ impl ReviewState {
         ReviewState {
             file_hashes,
             file_index,
+            categories,
             pr,
             verdicts,
             marks,
@@ -185,7 +199,7 @@ impl ReviewState {
     }
 
     fn category_tab(&self, file: usize) -> Tab {
-        match categorize(&self.pr.files[file].path) {
+        match self.categories[file] {
             Category::Changes => Tab::Changes,
             Category::Unit => Tab::Unit,
             Category::Functional => Tab::Functional,

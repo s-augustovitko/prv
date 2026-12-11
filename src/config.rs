@@ -1,13 +1,21 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
+use crate::category::TestFolders;
 use crate::grouping::{GroupingProvider, PromptLimits};
 use crate::local::UntrackedLimits;
 use crate::verdict::Thresholds;
+use parse::{as_percent, name_list, percentage, positive_number, seconds};
+
+mod parse;
 
 const DEFAULT_LOCAL_HOST: &str = "http://localhost:11434";
 const DEFAULT_CLOUD_HOST: &str = "https://ollama.com";
 const DEFAULT_MODEL: &str = "clef";
+const DEFAULT_CLEF_WORKERS: usize = 4;
+/// Local Clef's first model load is slow, and so is grouping a big PR.
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(180);
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Provider {
@@ -37,6 +45,13 @@ pub struct Config {
     pub grouping: GroupingProvider,
     pub untracked_limits: UntrackedLimits,
     pub prompt_limits: PromptLimits,
+    pub test_folders: TestFolders,
+    /// How many hunks are checked by Ollama at once.
+    pub clef_workers: usize,
+    /// How long Ollama may take to check one hunk.
+    pub clef_timeout: Duration,
+    /// How long the grouping AI may take to answer.
+    pub grouping_timeout: Duration,
 }
 
 impl Config {
@@ -84,6 +99,9 @@ impl Config {
             ));
         }
         let thresholds = Thresholds { noop, warning };
+        let limit = |key: &str| value(key).map(|v| positive_number(key, &v)).transpose();
+        let timeout = |key: &str| value(key).map_or(Ok(DEFAULT_TIMEOUT), |v| seconds(key, &v));
+        let grouping_timeout = timeout("GROUPING_TIMEOUT_SECONDS")?;
         let required = |key: &str| {
             value(key).ok_or_else(|| format!("{key} is required when GROUPING_PROVIDER is openai"))
         };
@@ -96,6 +114,7 @@ impl Config {
                 url: required("GROUPING_URL")?.trim_end_matches('/').to_string(),
                 api_key: value("GROUPING_API_KEY").unwrap_or_default(),
                 model: required("GROUPING_MODEL")?,
+                timeout: grouping_timeout,
             },
             Some(other) => {
                 return Err(format!(
@@ -103,7 +122,6 @@ impl Config {
                 ));
             }
         };
-        let limit = |key: &str| value(key).map(|v| positive_number(key, &v)).transpose();
         let count = |key: &str, default: usize| match limit(key)? {
             Some(number) => {
                 usize::try_from(number).map_err(|_| format!("{key} is too big, got {number}"))
@@ -122,6 +140,7 @@ impl Config {
             files: count("GROUPING_MAX_FILES", prompt_defaults.files)?,
             chars: count("GROUPING_MAX_CHARS", prompt_defaults.chars)?,
         };
+        let test_folders = test_folders(&value)?;
 
         Ok(Config {
             provider,
@@ -132,12 +151,15 @@ impl Config {
             grouping,
             untracked_limits,
             prompt_limits,
+            test_folders,
+            clef_workers: count("CLEF_WORKERS", DEFAULT_CLEF_WORKERS)?,
+            clef_timeout: timeout("CLEF_TIMEOUT_SECONDS")?,
+            grouping_timeout,
         })
     }
 
-    /// Builds the config from the real environment first, then the user `.env`. A `.env` in the
-    /// current directory is never read: a repo could use it to send the API key or the diffs to
-    /// another host. The process environment is never changed.
+    /// Builds the config from the real environment first, then the user `.env`. The current
+    /// directory's `.env` is never read: a repo could send the API key or diffs to its own host.
     pub fn load(
         env: impl Fn(&str) -> Option<String>,
         user_file: Option<&Path>,
@@ -155,31 +177,24 @@ impl Config {
     }
 }
 
-/// `fraction` as a percentage for messages: `0.9` is `90`, not `90.00000000000001`.
-fn as_percent(fraction: f64) -> f64 {
-    (fraction * 10_000.0).round() / 100.0
-}
-
-/// A percentage above 0 and up to 100, like `90` or `90%`, as a fraction like `0.9`.
-fn percentage(key: &str, text: &str) -> Result<f64, String> {
-    let number = text.strip_suffix('%').unwrap_or(text).trim();
-    let plain = !number.is_empty() && number.chars().all(|c| c.is_ascii_digit() || c == '.');
-    match number.parse::<f64>() {
-        Ok(p) if plain && p > 0.0 && p <= 100.0 => Ok(p / 100.0),
-        _ => Err(format!(
-            "{key} must be a percentage above 0 and up to 100, got {text:?}"
-        )),
+/// The default test folders, with the ones the `*_TEST_*` variables list instead.
+fn test_folders(value: &dyn Fn(&str) -> Option<String>) -> Result<TestFolders, String> {
+    let names = |key: &str| value(key).map(|v| name_list(key, &v)).transpose();
+    let mut test_folders = TestFolders::default();
+    if let Some(functional) = names("FUNCTIONAL_TEST_FOLDERS")? {
+        test_folders.functional = functional;
+        test_folders.functional_top_level_guess = false;
     }
-}
-
-/// A whole number above 0, like `300`.
-fn positive_number(key: &str, text: &str) -> Result<u64, String> {
-    match text.parse::<u64>() {
-        Ok(number) if number > 0 && text.chars().all(|c| c.is_ascii_digit()) => Ok(number),
-        _ => Err(format!(
-            "{key} must be a whole number above 0, got {text:?}"
-        )),
+    if let Some(blackbox) = names("BLACKBOX_TEST_FOLDERS")? {
+        test_folders.blackbox = blackbox;
     }
+    if let Some(unit) = names("UNIT_TEST_FOLDERS")? {
+        test_folders.unit = unit;
+    }
+    if let Some(unit_suffixes) = names("UNIT_TEST_SUFFIXES")? {
+        test_folders.unit_suffixes = unit_suffixes;
+    }
+    Ok(test_folders)
 }
 
 /// Shows whether an API key is set without showing the key.
@@ -199,6 +214,10 @@ impl std::fmt::Debug for Config {
             .field("grouping", &self.grouping)
             .field("untracked_limits", &self.untracked_limits)
             .field("prompt_limits", &self.prompt_limits)
+            .field("test_folders", &self.test_folders)
+            .field("clef_workers", &self.clef_workers)
+            .field("clef_timeout", &self.clef_timeout)
+            .field("grouping_timeout", &self.grouping_timeout)
             .finish()
     }
 }

@@ -1,4 +1,4 @@
-use crate::diff::{FileContent, expand_tabs};
+use crate::diff::{FileContent, Hunk, expand_tabs};
 use crate::layout::text_width;
 use crate::verdict::Verdict;
 
@@ -45,6 +45,11 @@ impl ReviewState {
             if hidden > 0 {
                 layout.push(DiffLine::HiddenNote(hidden));
             }
+            if self.pr.split_hunks.contains_key(&self.pr.files[file].path) {
+                layout.extend(self.stage_lines(file, Stage::Staged));
+                layout.extend(self.stage_lines(file, Stage::Unstaged));
+                continue;
+            }
             for hunk in self.hunks_in_tab(file, self.tab) {
                 layout.push(DiffLine::Header(file, hunk));
                 let lines = self.hunks(file)[hunk].lines.len();
@@ -57,6 +62,66 @@ impl ReviewState {
         layout
     }
 
+    /// A section of a partly staged file: its title, then the hunks of this tab, each with the
+    /// notes of the hunks it belongs to. A hunk that belongs to none counts as a real change.
+    fn stage_lines(&self, file: usize, side: Stage) -> Vec<DiffLine> {
+        let in_tab = self.hunks_in_tab(file, self.tab);
+        let mut lines = vec![DiffLine::StageTitle(side)];
+        for (hunk, hunk_lines) in self.stage_hunks(file, side).iter().enumerate() {
+            let combined = self.combined_hunks_of(file, side, hunk_lines);
+            let shown = if combined.is_empty() {
+                self.tab != Tab::NoOps
+            } else {
+                combined.iter().any(|hunk| in_tab.contains(hunk))
+            };
+            if !shown {
+                continue;
+            }
+            lines.push(DiffLine::StageHeader(file, side, hunk));
+            let count = hunk_lines.lines.len();
+            lines.extend((0..count).map(|line| DiffLine::StageBody(file, side, hunk, line)));
+            for hunk in combined {
+                if self.verdict(file, hunk).is_some_and(Verdict::has_marker) {
+                    lines.push(DiffLine::Marker(file, hunk));
+                }
+            }
+        }
+        lines
+    }
+
+    /// The hunks of `file` that a staged or unstaged `hunk` overlaps: staged hunks start from the
+    /// same old lines, unstaged ones end in the same new lines.
+    fn combined_hunks_of(&self, file: usize, side: Stage, hunk: &Hunk) -> Vec<usize> {
+        let lines = |hunk: &Hunk| {
+            let (old, new) = hunk.line_ranges()?;
+            Some(match side {
+                Stage::Staged => old,
+                Stage::Unstaged => new,
+            })
+        };
+        let Some(target) = lines(hunk) else {
+            return Vec::new();
+        };
+        let hunks = self.hunks(file);
+        (0..hunks.len())
+            .filter(|&combined| {
+                lines(&hunks[combined])
+                    .is_some_and(|range| range.start < target.end && target.start < range.end)
+            })
+            .collect()
+    }
+
+    /// The staged or unstaged hunks of a partly staged file; none for any other file.
+    pub fn stage_hunks(&self, file: usize, side: Stage) -> &[Hunk] {
+        let Some(split) = self.pr.split_hunks.get(&self.pr.files[file].path) else {
+            return &[];
+        };
+        match side {
+            Stage::Staged => &split.staged,
+            Stage::Unstaged => &split.unstaged,
+        }
+    }
+
     pub fn diff_line_count(&self) -> usize {
         self.diff_layout().len()
     }
@@ -67,7 +132,16 @@ impl ReviewState {
             DiffLine::Separator(file) => Some(&self.pr.files[file].path),
             DiffLine::Header(file, hunk) => Some(&self.hunks(file)[hunk].header),
             DiffLine::Body(file, hunk, line) => Some(&self.hunks(file)[hunk].lines[line]),
-            DiffLine::HiddenNote(_) | DiffLine::Description(_) | DiffLine::Marker(..) => None,
+            DiffLine::StageHeader(file, side, hunk) => {
+                Some(&self.stage_hunks(file, side)[hunk].header)
+            }
+            DiffLine::StageBody(file, side, hunk, line) => {
+                Some(&self.stage_hunks(file, side)[hunk].lines[line])
+            }
+            DiffLine::HiddenNote(_)
+            | DiffLine::Description(_)
+            | DiffLine::Marker(..)
+            | DiffLine::StageTitle(_) => None,
         }
     }
 
@@ -114,6 +188,17 @@ pub enum DiffLine {
     Body(usize, usize, usize),
     /// The warned, unchecked or checking note under a hunk.
     Marker(usize, usize),
+    /// The title of a partly staged file's staged or unstaged section.
+    StageTitle(Stage),
+    StageHeader(usize, Stage, usize),
+    StageBody(usize, Stage, usize, usize),
+}
+
+/// The staged or the unstaged changes of a partly staged file.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Stage {
+    Staged,
+    Unstaged,
 }
 
 #[cfg(test)]

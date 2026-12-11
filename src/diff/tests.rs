@@ -41,6 +41,35 @@ fn content_without_line_numbers_handles_missing_context_and_bad_headers() {
 }
 
 #[test]
+fn line_ranges_cover_the_old_and_new_lines_of_a_hunk() {
+    let hunk = hunk("@@ -3,4 +5,2 @@ fn main() {", &[]);
+    assert_eq!(hunk.line_ranges(), Some((3..7, 5..7)));
+}
+
+#[test]
+fn a_range_without_a_count_is_one_line_and_an_empty_range_keeps_its_place() {
+    assert_eq!(hunk("@@ -1 +1 @@", &[]).line_ranges(), Some((1..2, 1..2)));
+    assert_eq!(
+        hunk("@@ -5,0 +6,2 @@", &[]).line_ranges(),
+        Some((5..6, 6..8))
+    );
+    assert_eq!(hunk("@@ -0,0 +1 @@", &[]).line_ranges(), Some((0..1, 1..2)));
+}
+
+#[test]
+fn bad_headers_have_no_line_ranges() {
+    for header in [
+        "@@ broken",
+        "not a header",
+        "@@ -a +1 @@",
+        "@@ -1 @@",
+        "@@ -1,x +1 @@",
+    ] {
+        assert_eq!(hunk(header, &[]).line_ranges(), None, "{header}");
+    }
+}
+
+#[test]
 fn empty_input_has_no_files() {
     assert_eq!(parse_unified_diff(""), Vec::new());
     assert_eq!(

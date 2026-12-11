@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use ratatui::layout::Position;
+use ratatui::layout::{Position, Rect};
 
 use crate::github::source::PrArg;
 use crate::layout::{inside_border, review_areas, screen_areas};
@@ -21,9 +21,8 @@ impl App {
         self.help_open || self.commit_message.is_some() || self.approve_prompt.is_some()
     }
 
-    /// A left click at `now`: opens a PR in the picker; in a review it switches tab, focuses the
-    /// file list (selecting the clicked row, collapsing it when already selected, or toggling a
-    /// file clicked twice within `DOUBLE_CLICK`) or focuses the diff.
+    /// A left click at `now`: opens a PR in the picker; in a review it switches tab, or selects a
+    /// row (collapsing it if already selected, toggling a file on a double click) or the diff.
     pub(super) fn click(&mut self, column: u16, row: u16, now: Instant) -> Vec<Effect> {
         if self.popup_open() {
             return Vec::new();
@@ -46,7 +45,6 @@ impl App {
             }
             Screen::Review(state) => {
                 let areas = review_areas(body, &state.tab_titles());
-                let list_rows = inside_border(areas.list);
                 if let Some(tab) = areas
                     .tab_titles
                     .iter()
@@ -54,31 +52,48 @@ impl App {
                 {
                     show_tab(state, Tab::ALL[tab]);
                 } else if areas.list.contains(click) {
-                    self.focus = Focus::Files;
-                    let rows = state.rows();
-                    let clicked = state.list_offset + usize::from(row.saturating_sub(list_rows.y));
-                    if list_rows.contains(click) && clicked < rows.len() {
-                        let clicked_row = rows[clicked].clone();
-                        let double_click = last_click.is_some_and(|(time, last_row)| {
-                            last_row == clicked_row && now.duration_since(time) <= DOUBLE_CLICK
-                        });
-                        let on_file = matches!(clicked_row, Row::File(_));
-                        if clicked == state.selected && on_file && double_click {
-                            return self.toggle_mark();
-                        }
-                        if clicked == state.selected {
-                            state.toggle_collapsed();
-                        } else {
-                            select_row(state, clicked);
-                        }
-                        self.last_click = Some((now, clicked_row));
-                    }
+                    return self.click_list(inside_border(areas.list), click, now, last_click);
                 } else if areas.diff.contains(click) {
                     self.focus = Focus::Diff;
                 }
             }
             Screen::Loading(_) | Screen::Failed(_) => {}
         }
+        Vec::new()
+    }
+
+    /// A click on the file list: selects the clicked row, collapses it when already selected, or
+    /// toggles a file clicked twice within `DOUBLE_CLICK`.
+    fn click_list(
+        &mut self,
+        list_rows: Rect,
+        click: Position,
+        now: Instant,
+        last_click: Option<(Instant, Row)>,
+    ) -> Vec<Effect> {
+        self.focus = Focus::Files;
+        let Screen::Review(state) = &mut self.screen else {
+            return Vec::new();
+        };
+        let rows = state.rows();
+        let clicked = state.list_offset + usize::from(click.y.saturating_sub(list_rows.y));
+        if !list_rows.contains(click) || clicked >= rows.len() {
+            return Vec::new();
+        }
+        let clicked_row = rows[clicked].clone();
+        let double_click = last_click.is_some_and(|(time, last_row)| {
+            last_row == clicked_row && now.duration_since(time) <= DOUBLE_CLICK
+        });
+        let on_file = matches!(clicked_row, Row::File(_));
+        if clicked == state.selected && on_file && double_click {
+            return self.toggle_mark();
+        }
+        if clicked == state.selected {
+            state.toggle_collapsed();
+        } else {
+            select_row(state, clicked);
+        }
+        self.last_click = Some((now, clicked_row));
         Vec::new()
     }
 

@@ -8,6 +8,7 @@ fn api(url: &str, api_key: &str) -> GroupingProvider {
         url: url.to_string(),
         api_key: api_key.to_string(),
         model: "gpt-test".to_string(),
+        timeout: Duration::from_secs(5),
     }
 }
 
