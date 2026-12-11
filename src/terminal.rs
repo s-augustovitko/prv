@@ -7,6 +7,7 @@ use std::time::Duration;
 use ratatui::crossterm::cursor::{MoveTo, Show};
 use ratatui::crossterm::event::{self, DisableMouseCapture, EnableMouseCapture};
 use ratatui::crossterm::execute;
+use ratatui::crossterm::style::Stylize;
 use ratatui::crossterm::terminal::{
     Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
 };
@@ -72,6 +73,24 @@ pub fn restore_terminal_on_main_panic(runner: Arc<SystemRunner>) {
             restore_terminal(info);
         }
     }));
+}
+
+/// A startup error to print, with its indented command lines in bold green in a terminal.
+pub fn error_message(message: &str, colors: bool) -> String {
+    if !colors {
+        return message.to_string();
+    }
+    message
+        .split('\n')
+        .map(|line| {
+            if line.starts_with("    ") {
+                line.green().bold().to_string()
+            } else {
+                line.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Runs the git `task` with prv's screen put away, so git, ssh and gpg can ask on the terminal.

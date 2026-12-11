@@ -27,7 +27,7 @@ fn a_name_list_without_names_or_with_a_path_is_an_error() {
         assert_eq!(
             name_list("KEY", text),
             Err(format!(
-                "KEY must be a comma-separated list of names without /, got {text:?}"
+                "KEY must be a list of names without /, got {text:?}"
             ))
         );
     }

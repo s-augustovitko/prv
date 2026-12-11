@@ -6,8 +6,10 @@ use crate::category::TestFolders;
 use crate::grouping::{GroupingProvider, PromptLimits};
 use crate::local::UntrackedLimits;
 use crate::verdict::Thresholds;
+use file::{read_config_file, setting_name};
 use parse::{as_percent, name_list, percentage, positive_number, seconds};
 
+mod file;
 mod parse;
 
 const DEFAULT_LOCAL_HOST: &str = "http://localhost:11434";
@@ -72,7 +74,10 @@ impl Config {
             None => Provider::Local,
             Some(v) if v == "local" => Provider::Local,
             Some(v) if v == "cloud" => Provider::Cloud,
-            Some(v) => return Err(format!("OLLAMA_DEFAULT must be local or cloud, got {v:?}")),
+            Some(v) => {
+                let name = setting_name("OLLAMA_DEFAULT");
+                return Err(format!("{name} must be local or cloud, got {v:?}"));
+            }
         };
         let (host, api_key) = match provider {
             Provider::Local => (host("OLLAMA_LOCAL_HOST", DEFAULT_LOCAL_HOST), String::new()),
@@ -81,29 +86,23 @@ impl Config {
                 value("OLLAMA_API_KEY").unwrap_or_default(),
             ),
         };
-        let defaults = Thresholds::default();
-        let noop = match value("NOOP_THRESHOLD") {
-            Some(v) => percentage("NOOP_THRESHOLD", &v)?,
-            None => defaults.noop,
+        let thresholds = thresholds(&value)?;
+        let limit = |key: &str| {
+            value(key)
+                .map(|v| positive_number(&setting_name(key), &v))
+                .transpose()
         };
-        // Without its own value, the warning band starts at the no-op threshold if that is lower.
-        let warning = match value("WARNING_THRESHOLD") {
-            Some(v) => percentage("WARNING_THRESHOLD", &v)?,
-            None => defaults.warning.min(noop),
-        };
-        if warning > noop {
-            return Err(format!(
-                "WARNING_THRESHOLD ({}%) must not be above NOOP_THRESHOLD ({}%)",
-                as_percent(warning),
-                as_percent(noop)
-            ));
-        }
-        let thresholds = Thresholds { noop, warning };
-        let limit = |key: &str| value(key).map(|v| positive_number(key, &v)).transpose();
-        let timeout = |key: &str| value(key).map_or(Ok(DEFAULT_TIMEOUT), |v| seconds(key, &v));
+        let timeout =
+            |key: &str| value(key).map_or(Ok(DEFAULT_TIMEOUT), |v| seconds(&setting_name(key), &v));
         let grouping_timeout = timeout("GROUPING_TIMEOUT_SECONDS")?;
         let required = |key: &str| {
-            value(key).ok_or_else(|| format!("{key} is required when GROUPING_PROVIDER is openai"))
+            value(key).ok_or_else(|| {
+                format!(
+                    "{} is required when {} is openai",
+                    setting_name(key),
+                    setting_name("GROUPING_PROVIDER")
+                )
+            })
         };
         let grouping = match value("GROUPING_PROVIDER")
             .map(|v| v.to_lowercase())
@@ -117,15 +116,13 @@ impl Config {
                 timeout: grouping_timeout,
             },
             Some(other) => {
-                return Err(format!(
-                    "GROUPING_PROVIDER must be claude or openai, got {other:?}"
-                ));
+                let name = setting_name("GROUPING_PROVIDER");
+                return Err(format!("{name} must be claude or openai, got {other:?}"));
             }
         };
         let count = |key: &str, default: usize| match limit(key)? {
-            Some(number) => {
-                usize::try_from(number).map_err(|_| format!("{key} is too big, got {number}"))
-            }
+            Some(number) => usize::try_from(number)
+                .map_err(|_| format!("{} is too big, got {number}", setting_name(key))),
             None => Ok(default),
         };
         let untracked_defaults = UntrackedLimits::default();
@@ -158,14 +155,14 @@ impl Config {
         })
     }
 
-    /// Builds the config from the real environment first, then the user `.env`. The current
-    /// directory's `.env` is never read: a repo could send the API key or diffs to its own host.
+    /// Builds the config from the environment, then `config.yaml` in `user_dir`; never from the
+    /// current directory, so a repo cannot send the API key or diffs to its own host.
     pub fn load(
         env: impl Fn(&str) -> Option<String>,
-        user_file: Option<&Path>,
+        user_dir: Option<&Path>,
     ) -> Result<Config, String> {
-        let user_vars = match user_file {
-            Some(path) => read_env_file(path)?,
+        let user_vars = match user_dir {
+            Some(dir) => read_user_dir(dir)?,
             None => HashMap::new(),
         };
         // A blank variable counts as unset, so `export OLLAMA_API_KEY=` does not hide the file.
@@ -177,9 +174,37 @@ impl Config {
     }
 }
 
+/// The no-op and warning thresholds, with their defaults.
+fn thresholds(value: &dyn Fn(&str) -> Option<String>) -> Result<Thresholds, String> {
+    let defaults = Thresholds::default();
+    let noop = match value("NOOP_THRESHOLD") {
+        Some(v) => percentage(&setting_name("NOOP_THRESHOLD"), &v)?,
+        None => defaults.noop,
+    };
+    // Without its own value, the warning band starts at the no-op threshold if that is lower.
+    let warning = match value("WARNING_THRESHOLD") {
+        Some(v) => percentage(&setting_name("WARNING_THRESHOLD"), &v)?,
+        None => defaults.warning.min(noop),
+    };
+    if warning > noop {
+        return Err(format!(
+            "{} at {}% must not be above {} at {}%",
+            setting_name("WARNING_THRESHOLD"),
+            as_percent(warning),
+            setting_name("NOOP_THRESHOLD"),
+            as_percent(noop)
+        ));
+    }
+    Ok(Thresholds { noop, warning })
+}
+
 /// The default test folders, with the ones the `*_TEST_*` variables list instead.
 fn test_folders(value: &dyn Fn(&str) -> Option<String>) -> Result<TestFolders, String> {
-    let names = |key: &str| value(key).map(|v| name_list(key, &v)).transpose();
+    let names = |key: &str| {
+        value(key)
+            .map(|v| name_list(&setting_name(key), &v))
+            .transpose()
+    };
     let mut test_folders = TestFolders::default();
     if let Some(functional) = names("FUNCTIONAL_TEST_FOLDERS")? {
         test_folders.functional = functional;
@@ -222,24 +247,29 @@ impl std::fmt::Debug for Config {
     }
 }
 
-/// `$XDG_CONFIG_HOME/prv/.env`, else `~/.config/prv/.env`, or `None` when HOME is unset too.
-pub fn user_env_path(get: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+/// `$XDG_CONFIG_HOME/prv`, else `~/.config/prv`, or `None` when HOME is unset too.
+pub fn user_config_dir(get: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
     if let Some(xdg) = get("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
-        return Some(PathBuf::from(xdg).join("prv/.env"));
+        return Some(PathBuf::from(xdg).join("prv"));
     }
     get("HOME")
         .filter(|home| !home.is_empty())
-        .map(|home| PathBuf::from(home).join(".config/prv/.env"))
+        .map(|home| PathBuf::from(home).join(".config/prv"))
 }
 
-/// Variables of a `.env` file; a missing file has none.
-fn read_env_file(path: &Path) -> Result<HashMap<String, String>, String> {
-    let invalid = |e: dotenvy::Error| format!("cannot read {}: {e}", path.display());
-    match dotenvy::from_path_iter(path) {
-        Ok(entries) => entries.map(|entry| entry.map_err(invalid)).collect(),
-        Err(e) if e.not_found() => Ok(HashMap::new()),
-        Err(e) => Err(invalid(e)),
+/// The settings of `config.yaml` in the user config folder; an old `.env` there stops the app,
+/// so its settings are not silently lost.
+fn read_user_dir(dir: &Path) -> Result<HashMap<&'static str, String>, String> {
+    let old_file = dir.join(".env");
+    let config_file = dir.join("config.yaml");
+    if old_file.exists() {
+        return Err(format!(
+            "{} is no longer read: move its settings to {} (see .example.yaml), then delete it",
+            old_file.display(),
+            config_file.display()
+        ));
     }
+    read_config_file(&config_file)
 }
 
 #[cfg(test)]

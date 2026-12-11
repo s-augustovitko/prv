@@ -20,13 +20,14 @@ mod worker;
 #[cfg(test)]
 mod test_support;
 
+use std::io::IsTerminal;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Sender};
 use std::time::{Duration, Instant};
 
 use crate::app::{App, Effect};
-use crate::config::{Config, user_env_path};
+use crate::config::{Config, user_config_dir};
 use crate::effects::execute;
 use crate::github::actions::gh_installed;
 use crate::github::parse_pr_arg;
@@ -35,8 +36,8 @@ use crate::local::actions::{GitAction, run_git_action};
 use crate::runner::{COMMAND_TIMEOUT, CommandRunner, SystemRunner};
 use crate::store::{Store, data_dir, unix_now};
 use crate::terminal::{
-    quit_on_hangup, quit_requested, quit_when_the_terminal_closes, restore_terminal_on_main_panic,
-    stop_ctrl_c_while_git_runs, with_screen_released,
+    error_message, quit_on_hangup, quit_requested, quit_when_the_terminal_closes,
+    restore_terminal_on_main_panic, stop_ctrl_c_while_git_runs, with_screen_released,
 };
 use crate::worker::WorkerMessage;
 use ratatui::crossterm::event::{
@@ -62,8 +63,8 @@ fn main() -> ExitCode {
         Err(message) => return fail(&message),
     };
     let env = |k: &str| std::env::var(k).ok();
-    let user_file = user_env_path(env);
-    let config = match Config::load(env, user_file.as_deref()) {
+    let user_dir = user_config_dir(env);
+    let config = match Config::load(env, user_dir.as_deref()) {
         Ok(config) => config,
         Err(message) => return fail(&message),
     };
@@ -102,7 +103,8 @@ fn main() -> ExitCode {
 }
 
 fn fail(message: &str) -> ExitCode {
-    eprintln!("{message}");
+    let colors = std::io::stderr().is_terminal();
+    eprintln!("{}", error_message(message, colors));
     ExitCode::from(2)
 }
 

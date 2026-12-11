@@ -218,19 +218,19 @@ fn partly_staged_state() -> ReviewState {
 }
 
 #[test]
-fn a_partly_staged_file_shows_its_staged_then_its_unstaged_changes() {
+fn a_partly_staged_file_shows_its_unstaged_then_its_staged_changes() {
     let state = partly_staged_state();
     assert_eq!(
         state.diff_layout(),
         [
             DiffLine::HiddenNote(1),
-            DiffLine::StageTitle(Stage::Staged),
+            DiffLine::StageTitle(CODE, Stage::Unstaged),
+            DiffLine::StageHeader(CODE, Stage::Unstaged, 1),
+            DiffLine::StageBody(CODE, Stage::Unstaged, 1, 0),
+            DiffLine::StageTitle(CODE, Stage::Staged),
             DiffLine::StageHeader(CODE, Stage::Staged, 0),
             DiffLine::StageBody(CODE, Stage::Staged, 0, 0),
             DiffLine::StageBody(CODE, Stage::Staged, 0, 1),
-            DiffLine::StageTitle(Stage::Unstaged),
-            DiffLine::StageHeader(CODE, Stage::Unstaged, 1),
-            DiffLine::StageBody(CODE, Stage::Unstaged, 1, 0),
         ],
         "the unstaged no-op is hidden, the change no hunk explains is shown"
     );
@@ -244,11 +244,11 @@ fn the_noops_tab_shows_only_the_staged_and_unstaged_no_ops() {
     assert_eq!(
         state.diff_layout(),
         [
-            DiffLine::StageTitle(Stage::Staged),
-            DiffLine::StageTitle(Stage::Unstaged),
+            DiffLine::StageTitle(CODE, Stage::Unstaged),
             DiffLine::StageHeader(CODE, Stage::Unstaged, 0),
             DiffLine::StageBody(CODE, Stage::Unstaged, 0, 0),
             DiffLine::StageBody(CODE, Stage::Unstaged, 0, 1),
+            DiffLine::StageTitle(CODE, Stage::Staged),
         ]
     );
 }
@@ -263,18 +263,18 @@ fn a_staged_or_unstaged_hunk_keeps_the_note_of_the_hunk_it_belongs_to() {
     assert_eq!(
         state.diff_layout(),
         [
-            DiffLine::StageTitle(Stage::Staged),
-            DiffLine::StageHeader(CODE, Stage::Staged, 0),
-            DiffLine::StageBody(CODE, Stage::Staged, 0, 0),
-            DiffLine::StageBody(CODE, Stage::Staged, 0, 1),
-            DiffLine::Marker(CODE, 0),
-            DiffLine::StageTitle(Stage::Unstaged),
+            DiffLine::StageTitle(CODE, Stage::Unstaged),
             DiffLine::StageHeader(CODE, Stage::Unstaged, 0),
             DiffLine::StageBody(CODE, Stage::Unstaged, 0, 0),
             DiffLine::StageBody(CODE, Stage::Unstaged, 0, 1),
-            DiffLine::Marker(CODE, 1),
+            DiffLine::StageMarker(CODE, Stage::Unstaged, 0, 1),
             DiffLine::StageHeader(CODE, Stage::Unstaged, 1),
             DiffLine::StageBody(CODE, Stage::Unstaged, 1, 0),
+            DiffLine::StageTitle(CODE, Stage::Staged),
+            DiffLine::StageHeader(CODE, Stage::Staged, 0),
+            DiffLine::StageBody(CODE, Stage::Staged, 0, 0),
+            DiffLine::StageBody(CODE, Stage::Staged, 0, 1),
+            DiffLine::StageMarker(CODE, Stage::Staged, 0, 0),
         ]
     );
 }
@@ -327,10 +327,10 @@ fn a_partly_staged_side_without_changes_shows_only_its_title() {
         state.diff_layout(),
         [
             DiffLine::HiddenNote(1),
-            DiffLine::StageTitle(Stage::Staged),
+            DiffLine::StageTitle(CODE, Stage::Unstaged),
+            DiffLine::StageTitle(CODE, Stage::Staged),
             DiffLine::StageHeader(CODE, Stage::Staged, 0),
             DiffLine::StageBody(CODE, Stage::Staged, 0, 0),
-            DiffLine::StageTitle(Stage::Unstaged),
         ]
     );
 }
@@ -339,7 +339,7 @@ fn a_partly_staged_side_without_changes_shows_only_its_title() {
 fn search_finds_lines_of_partly_staged_changes() {
     let mut state = partly_staged_state();
     state.search = "FOUND".to_string();
-    assert_eq!(state.search_matches(), [7]);
+    assert_eq!(state.search_matches(), [3]);
     assert_eq!(state.diff_width(), "@@ -20 +20 @@".len());
 }
 

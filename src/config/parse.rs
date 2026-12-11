@@ -13,7 +13,7 @@ pub(super) fn name_list(key: &str, text: &str) -> Result<Vec<String>, String> {
         .collect();
     if names.is_empty() || names.iter().any(|name| name.contains('/')) {
         return Err(format!(
-            "{key} must be a comma-separated list of names without /, got {text:?}"
+            "{key} must be a list of names without /, got {text:?}"
         ));
     }
     Ok(names)
