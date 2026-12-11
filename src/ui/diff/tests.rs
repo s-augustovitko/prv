@@ -348,7 +348,7 @@ fn unread_untracked_files_say_why() {
 }
 
 #[test]
-fn a_partly_staged_file_shows_staged_and_unstaged_sections() {
+fn a_partly_staged_file_shows_unstaged_then_staged_sections() {
     let dir = TempDir::new();
     let mut app = local_review(&dir, |pr| {
         let split = StagedSplit {
@@ -361,14 +361,14 @@ fn a_partly_staged_file_shows_staged_and_unstaged_sections() {
     assert_eq!(
         diff_texts(&app, 10, 80),
         [
+            "Unstaged changes",
+            "@@ -120 +120 @@",
+            "    120 │ +second",
             "Staged changes",
             "@@ -1 +1 @@",
             "  1     │ -old",
             "      1 │ +new",
             "? unchecked: Ollama down",
-            "Unstaged changes",
-            "@@ -120 +120 @@",
-            "    120 │ +second",
         ]
     );
     let screenshot = draw_app(&app, 100, 20);

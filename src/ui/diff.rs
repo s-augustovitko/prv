@@ -104,8 +104,10 @@ fn diff_line(
         DiffLine::Body(file, hunk, index) => {
             body_line(state, &state.hunks(file)[hunk], index, number_width)
         }
-        DiffLine::Marker(file, hunk) => marker(state.verdict(file, hunk)),
-        DiffLine::StageTitle(side) => stage_title(side),
+        DiffLine::Marker(file, hunk) | DiffLine::StageMarker(file, _, _, hunk) => {
+            marker(state.verdict(file, hunk))
+        }
+        DiffLine::StageTitle(_, side) => stage_title(side),
         DiffLine::StageHeader(file, side, hunk) => {
             hunk_header(state, &state.stage_hunks(file, side)[hunk])
         }

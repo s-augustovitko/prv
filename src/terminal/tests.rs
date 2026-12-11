@@ -22,3 +22,23 @@ fn a_hangup_or_sigterm_asks_prv_to_quit() {
         QUIT_REQUESTED.store(false, Ordering::SeqCst);
     }
 }
+
+#[test]
+fn error_commands_are_green_and_bold_in_a_terminal() {
+    let message = "file is open to others.\nMake it private with:\n\n    chmod 600 'a b'";
+    assert_eq!(
+        error_message(message, true),
+        format!(
+            "file is open to others.\nMake it private with:\n\n{}",
+            "    chmod 600 'a b'".green().bold()
+        )
+    );
+}
+
+#[test]
+fn errors_stay_plain_outside_a_terminal_or_without_commands() {
+    let message = "file is open to others.\n\n    chmod 600 x";
+    assert_eq!(error_message(message, false), message);
+    assert_eq!(error_message("usage: prv", true), "usage: prv");
+    assert_eq!(error_message("", true), "");
+}

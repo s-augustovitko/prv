@@ -51,10 +51,10 @@ Stupid Simple). When two solutions meet the requirements, pick the simpler one.
 ## Configuration
 
 - Make values that differ between users or repositories configurable, read from the environment
-  or the user `.env` (`src/config.rs`).
+  or the user `config.yaml` (`src/config.rs`).
 - Every setting has a default that keeps the app working when it is not set, and a wrong value
   stops the app at startup with a clear message.
-- `.example.env` and the README's configuration list show every setting with its default (ask
+- `.example.yaml` and the README's configuration list show every setting with its default (ask
   before editing the README, see Docs and CI).
 
 ## Linting

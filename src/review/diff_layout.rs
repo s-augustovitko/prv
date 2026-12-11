@@ -46,8 +46,8 @@ impl ReviewState {
                 layout.push(DiffLine::HiddenNote(hidden));
             }
             if self.pr.split_hunks.contains_key(&self.pr.files[file].path) {
-                layout.extend(self.stage_lines(file, Stage::Staged));
                 layout.extend(self.stage_lines(file, Stage::Unstaged));
+                layout.extend(self.stage_lines(file, Stage::Staged));
                 continue;
             }
             for hunk in self.hunks_in_tab(file, self.tab) {
@@ -66,8 +66,8 @@ impl ReviewState {
     /// notes of the hunks it belongs to. A hunk that belongs to none counts as a real change.
     fn stage_lines(&self, file: usize, side: Stage) -> Vec<DiffLine> {
         let in_tab = self.hunks_in_tab(file, self.tab);
-        let mut lines = vec![DiffLine::StageTitle(side)];
-        for (hunk, hunk_lines) in self.stage_hunks(file, side).iter().enumerate() {
+        let mut lines = vec![DiffLine::StageTitle(file, side)];
+        for (stage_hunk, hunk_lines) in self.stage_hunks(file, side).iter().enumerate() {
             let combined = self.combined_hunks_of(file, side, hunk_lines);
             let shown = if combined.is_empty() {
                 self.tab != Tab::NoOps
@@ -77,12 +77,12 @@ impl ReviewState {
             if !shown {
                 continue;
             }
-            lines.push(DiffLine::StageHeader(file, side, hunk));
+            lines.push(DiffLine::StageHeader(file, side, stage_hunk));
             let count = hunk_lines.lines.len();
-            lines.extend((0..count).map(|line| DiffLine::StageBody(file, side, hunk, line)));
+            lines.extend((0..count).map(|line| DiffLine::StageBody(file, side, stage_hunk, line)));
             for hunk in combined {
                 if self.verdict(file, hunk).is_some_and(Verdict::has_marker) {
-                    lines.push(DiffLine::Marker(file, hunk));
+                    lines.push(DiffLine::StageMarker(file, side, stage_hunk, hunk));
                 }
             }
         }
@@ -141,7 +141,8 @@ impl ReviewState {
             DiffLine::HiddenNote(_)
             | DiffLine::Description(_)
             | DiffLine::Marker(..)
-            | DiffLine::StageTitle(_) => None,
+            | DiffLine::StageTitle(..)
+            | DiffLine::StageMarker(..) => None,
         }
     }
 
@@ -189,9 +190,11 @@ pub enum DiffLine {
     /// The warned, unchecked or checking note under a hunk.
     Marker(usize, usize),
     /// The title of a partly staged file's staged or unstaged section.
-    StageTitle(Stage),
+    StageTitle(usize, Stage),
     StageHeader(usize, Stage, usize),
     StageBody(usize, Stage, usize, usize),
+    /// The note of a hunk under the staged or unstaged hunk it overlaps, as the last index.
+    StageMarker(usize, Stage, usize, usize),
 }
 
 /// The staged or the unstaged changes of a partly staged file.

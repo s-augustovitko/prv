@@ -1,7 +1,16 @@
 use std::time::Duration;
 
+use std::os::unix::fs::PermissionsExt;
+
 use super::*;
 use crate::test_support::{TempDir, strings, vars};
+
+/// Writes `yaml` as the private `config.yaml` of the user config folder `dir`.
+fn write_config(dir: &TempDir, yaml: &str) {
+    let path = dir.path().join("config.yaml");
+    std::fs::write(&path, yaml).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+}
 
 #[test]
 fn provider_has_a_label() {
@@ -60,7 +69,7 @@ fn unknown_provider_is_an_error() {
     let error = Config::from_vars(vars(&[("OLLAMA_DEFAULT", "remote")])).unwrap_err();
     assert_eq!(
         error,
-        "OLLAMA_DEFAULT must be local or cloud, got \"remote\""
+        "ollama.default (OLLAMA_DEFAULT) must be local or cloud, got \"remote\""
     );
 }
 
@@ -77,59 +86,64 @@ fn only_the_cloud_gets_the_api_key() {
 }
 
 #[test]
-fn user_env_path_prefers_xdg_config_home_then_needs_a_home() {
-    let both = vars(&[("XDG_CONFIG_HOME", "/xdg"), ("HOME", "/home/me")]);
-    assert_eq!(user_env_path(both), Some(PathBuf::from("/xdg/prv/.env")));
+fn user_config_dir_prefers_xdg_config_home_then_needs_a_home() {
+    let xdg = vars(&[("XDG_CONFIG_HOME", "/xdg"), ("HOME", "/home/me")]);
+    assert_eq!(user_config_dir(xdg), Some(PathBuf::from("/xdg/prv")));
+    let home = vars(&[("XDG_CONFIG_HOME", ""), ("HOME", "/home/me")]);
     assert_eq!(
-        user_env_path(vars(&[("XDG_CONFIG_HOME", ""), ("HOME", "/home/me")])),
-        Some(PathBuf::from("/home/me/.config/prv/.env"))
+        user_config_dir(home),
+        Some(PathBuf::from("/home/me/.config/prv"))
     );
-    assert_eq!(user_env_path(vars(&[("HOME", "")])), None);
-    assert_eq!(user_env_path(|_| None), None);
+    assert_eq!(user_config_dir(vars(&[("HOME", "")])), None);
+    assert_eq!(user_config_dir(|_| None), None);
 }
 
 #[test]
 fn env_wins_over_the_user_file() {
     let dir = TempDir::new();
-    let user = dir.path().join("user.env");
-    std::fs::write(
-        &user,
-        "OLLAMA_MODEL=user\nOLLAMA_API_KEY=user-key\nOLLAMA_DEFAULT=cloud\n",
-    )
-    .unwrap();
-    let config = Config::load(vars(&[("OLLAMA_MODEL", "env")]), Some(&user)).unwrap();
+    write_config(
+        &dir,
+        "ollama:\n  model: user\n  api_key: user-key\n  default: cloud\n",
+    );
+    let config = Config::load(vars(&[("OLLAMA_MODEL", "env")]), Some(dir.path())).unwrap();
     assert_eq!(config.model, "env");
     assert_eq!(config.api_key, "user-key");
     assert_eq!(config.provider, Provider::Cloud);
 }
 
 #[test]
-fn a_missing_or_absent_user_file_is_ignored() {
+fn a_missing_user_file_or_folder_is_ignored() {
     let dir = TempDir::new();
-    let missing = dir.path().join("missing.env");
-    let config = Config::load(|_| None, Some(&missing)).unwrap();
+    let config = Config::load(|_| None, Some(dir.path())).unwrap();
+    assert_eq!(config.model, DEFAULT_MODEL);
+    let config = Config::load(|_| None, Some(&dir.path().join("missing"))).unwrap();
     assert_eq!(config.model, DEFAULT_MODEL);
     let config = Config::load(|_| None, None).unwrap();
     assert_eq!(config.model, DEFAULT_MODEL);
 }
 
 #[test]
-fn unreadable_file_is_an_error() {
+fn an_old_env_file_stops_the_app_and_says_where_its_settings_go() {
     let dir = TempDir::new();
+    std::fs::write(dir.path().join(".env"), "OLLAMA_MODEL=m\n").unwrap();
+    write_config(&dir, "ollama:\n  model: m\n");
     let error = Config::load(|_| None, Some(dir.path())).unwrap_err();
-    assert!(
-        error.starts_with(&format!("cannot read {}", dir.path().display())),
-        "{error}"
+    assert_eq!(
+        error,
+        format!(
+            "{} is no longer read: move its settings to {} (see .example.yaml), then delete it",
+            dir.path().join(".env").display(),
+            dir.path().join("config.yaml").display()
+        )
     );
 }
 
 #[test]
-fn unopenable_file_is_an_error() {
+fn an_unreadable_user_file_is_an_error() {
     let dir = TempDir::new();
-    let not_a_dir = dir.path().join("file");
-    std::fs::write(&not_a_dir, "").unwrap();
-    let path = not_a_dir.join(".env");
-    let error = Config::load(|_| None, Some(&path)).unwrap_err();
+    std::fs::create_dir(dir.path().join("config.yaml")).unwrap();
+    let error = Config::load(|_| None, Some(dir.path())).unwrap_err();
+    let path = dir.path().join("config.yaml");
     assert!(
         error.starts_with(&format!("cannot read {}", path.display())),
         "{error}"
@@ -137,20 +151,13 @@ fn unopenable_file_is_an_error() {
 }
 
 #[test]
-fn malformed_file_is_an_error() {
+fn invalid_value_in_a_file_is_an_error_naming_its_key() {
     let dir = TempDir::new();
-    let file = dir.path().join(".env");
-    std::fs::write(&file, "NOT A VALID LINE\n").unwrap();
-    let error = Config::load(|_| None, Some(&file)).unwrap_err();
-    assert!(error.starts_with("cannot read"), "{error}");
-}
-
-#[test]
-fn invalid_value_in_a_file_is_an_error() {
-    let dir = TempDir::new();
-    let file = dir.path().join(".env");
-    std::fs::write(&file, "OLLAMA_DEFAULT=sideways\n").unwrap();
-    assert!(Config::load(|_| None, Some(&file)).is_err());
+    write_config(&dir, "ollama:\n  default: sideways\n");
+    assert_eq!(
+        Config::load(|_| None, Some(dir.path())).unwrap_err(),
+        "ollama.default (OLLAMA_DEFAULT) must be local or cloud, got \"sideways\""
+    );
 }
 
 #[test]
@@ -190,7 +197,10 @@ fn thresholds_outside_0_to_100_or_not_plain_numbers_are_errors() {
         let error = Config::from_vars(vars(&[("NOOP_THRESHOLD", value)])).unwrap_err();
         assert_eq!(
             error,
-            format!("NOOP_THRESHOLD must be a percentage above 0 and up to 100, got {value:?}")
+            format!(
+                "thresholds.noop (NOOP_THRESHOLD) must be a percentage above 0 and up to 100, \
+                 got {value:?}"
+            )
         );
     }
 }
@@ -211,7 +221,8 @@ fn warning_threshold_above_noop_threshold_is_an_error_with_both_values() {
     let error = Config::from_vars(vars(&[("WARNING_THRESHOLD", "96")])).unwrap_err();
     assert_eq!(
         error,
-        "WARNING_THRESHOLD (96%) must not be above NOOP_THRESHOLD (95%)"
+        "thresholds.warning (WARNING_THRESHOLD) at 96% must not be above thresholds.noop \
+         (NOOP_THRESHOLD) at 95%"
     );
     let same = Config::from_vars(vars(&[
         ("NOOP_THRESHOLD", "90"),
@@ -244,9 +255,8 @@ fn percentages_in_messages_are_rounded() {
 #[test]
 fn a_blank_environment_variable_falls_back_to_the_user_file() {
     let dir = TempDir::new();
-    let user = dir.path().join("user.env");
-    std::fs::write(&user, "OLLAMA_API_KEY=from-file\nOLLAMA_DEFAULT=cloud\n").unwrap();
-    let config = Config::load(vars(&[("OLLAMA_API_KEY", "  ")]), Some(&user)).unwrap();
+    write_config(&dir, "ollama:\n  api_key: from-file\n  default: cloud\n");
+    let config = Config::load(vars(&[("OLLAMA_API_KEY", "  ")]), Some(dir.path())).unwrap();
     assert_eq!(config.api_key, "from-file");
 }
 
@@ -278,7 +288,8 @@ fn an_openai_grouping_provider_needs_a_url_and_a_model() {
     let missing_url = vars(&[("GROUPING_PROVIDER", "openai"), ("GROUPING_MODEL", "m")]);
     assert_eq!(
         Config::from_vars(missing_url).unwrap_err(),
-        "GROUPING_URL is required when GROUPING_PROVIDER is openai"
+        "grouping.url (GROUPING_URL) is required when grouping.provider (GROUPING_PROVIDER) \
+         is openai"
     );
     let missing_model = vars(&[
         ("GROUPING_PROVIDER", "openai"),
@@ -286,7 +297,8 @@ fn an_openai_grouping_provider_needs_a_url_and_a_model() {
     ]);
     assert_eq!(
         Config::from_vars(missing_model).unwrap_err(),
-        "GROUPING_MODEL is required when GROUPING_PROVIDER is openai"
+        "grouping.model (GROUPING_MODEL) is required when grouping.provider \
+         (GROUPING_PROVIDER) is openai"
     );
 }
 
@@ -295,7 +307,7 @@ fn an_unknown_grouping_provider_is_an_error() {
     let error = Config::from_vars(vars(&[("GROUPING_PROVIDER", "gemini")])).unwrap_err();
     assert_eq!(
         error,
-        "GROUPING_PROVIDER must be claude or openai, got \"gemini\""
+        "grouping.provider (GROUPING_PROVIDER) must be claude or openai, got \"gemini\""
     );
 }
 
@@ -362,7 +374,10 @@ fn limits_that_are_not_whole_numbers_above_0_are_errors() {
             let error = Config::from_vars(vars(&[(key, value)])).unwrap_err();
             assert_eq!(
                 error,
-                format!("{key} must be a whole number above 0, got {value:?}")
+                format!(
+                    "{} must be a whole number above 0, got {value:?}",
+                    setting_name(key)
+                )
             );
         }
     }
@@ -444,7 +459,10 @@ fn test_folder_lists_without_names_or_with_paths_are_errors() {
             let error = Config::from_vars(vars(&[(key, value)])).unwrap_err();
             assert_eq!(
                 error,
-                format!("{key} must be a comma-separated list of names without /, got {value:?}")
+                format!(
+                    "{} must be a list of names without /, got {value:?}",
+                    setting_name(key)
+                )
             );
         }
     }
@@ -457,7 +475,10 @@ fn timeouts_over_a_day_are_errors() {
             let error = Config::from_vars(vars(&[(key, value)])).unwrap_err();
             assert_eq!(
                 error,
-                format!("{key} must be at most 86400 seconds (a day), got {value:?}")
+                format!(
+                    "{} must be at most 86400 seconds (a day), got {value:?}",
+                    setting_name(key)
+                )
             );
         }
         assert!(Config::from_vars(vars(&[(key, "86400")])).is_ok(), "{key}");
