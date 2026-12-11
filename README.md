@@ -46,6 +46,15 @@ Edit `~/.config/prv/.env`:
 - `MAX_UNTRACKED_TOTAL_BYTES`: for `prv .`, how many bytes of untracked files are read at most, 10485760 (10 MiB) by default
 - `GROUPING_MAX_FILES`: how many files are sent to the grouping AI at most, 300 by default; the rest go to "Ungrouped"
 - `GROUPING_MAX_CHARS`: how many characters of the files' changes are sent to the grouping AI at most, 200000 by default (fits a 128k token model)
+- `CLEF_WORKERS`: how many hunks are checked by Ollama at once, 4 by default; lower it for a local Ollama on a small machine
+- `CLEF_TIMEOUT_SECONDS`: how long Ollama may take to check one hunk, 180 by default, at most 86400 (a day)
+- `GROUPING_TIMEOUT_SECONDS`: how long the grouping AI (`claude` or the `openai` server) may take to answer, 180 by default, at most 86400 (a day)
+- `FUNCTIONAL_TEST_FOLDERS`: comma-separated folder names whose files go to the Functional tab, like `e2e,integration-test`. By default, a file in an `integration-test` folder, or in a top-level folder named like a test folder (`tests`, `e2e-tests`), is a functional test; once set, only the listed folders are
+- `BLACKBOX_TEST_FOLDERS`: comma-separated folder names whose files go to the Blackbox tab, `blackbox_tests` by default; a file name with `blackbox` in it is a blackbox test too
+- `UNIT_TEST_FOLDERS`: comma-separated folder names whose files go to the Unit tab, `test,tests,__tests__,spec` by default
+- `UNIT_TEST_SUFFIXES`: comma-separated endings of a file name (without its extension) that make it a unit test, `.test,.spec,_test,_tests,_spec,Test,Tests` by default; files named `test`, `tests` or starting with `test_` are unit tests too
+
+A file is put in the first tab that matches: Functional folders, then Blackbox, then (by default) a top-level test folder, then Unit.
 
 The `openai` provider asks for the groups' JSON schema, and asks again without it if the server rejects it; the answer is then read from the model's text. A local model needs a context window large enough for the prompt (with Ollama, raise `OLLAMA_CONTEXT_LENGTH` for big PRs).
 
@@ -62,7 +71,9 @@ prv .               # review the uncommitted changes of the repo you are in
 
 `prv .` shows everything not committed yet, staged or not (`git diff HEAD`), plus the untracked files when there are any. Untracked files are treated like any change: their contents are checked by Clef (on Ollama Cloud with `OLLAMA_DEFAULT=cloud`) and sent to the grouping AI, so keep secrets out of them or in `.gitignore`. To keep a missing `.gitignore` from flooding prv, how many untracked files are read is limited (`MAX_UNTRACKED_*` above).
 
-In the file list, `[x]` is a fully staged file, `[~]` a partly staged one and `[ ]` an unstaged one; a red `!` marks a file in conflict until it is staged.
+While `prv .` is open, it refreshes on its own when a file changes or a git command run outside prv (like `git add` or `git checkout`) changes the index. Files git ignores and the rest of `.git` are not watched, and `r` still refreshes by hand.
+
+In the file list, `[x]` (green) is a fully staged file, `[~]` (yellow) a partly staged one and `[ ]` an unstaged one; a folder or group is `[~]` when only some of its files are staged. A partly staged file's diff shows its staged changes, then its unstaged ones. A red `!` marks a file in conflict until it is staged.
 
 While a commit, pull or push runs, prv steps aside and gives git the terminal, so an SSH passphrase, a new host's fingerprint, a password or a signing PIN can be typed as usual; prv comes back when git is done. Ctrl-C there cancels only git, and prv stays open.
 

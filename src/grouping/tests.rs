@@ -1,10 +1,8 @@
+use std::time::Duration;
+
 use super::*;
 use crate::grouping::test_helpers::files;
-use crate::test_support::{FakeRunner, group};
-
-fn paths(list: &[&str]) -> Vec<String> {
-    list.iter().map(|path| (*path).to_string()).collect()
-}
+use crate::test_support::{FakeRunner, group, strings};
 
 #[test]
 fn prompt_lists_every_file_with_its_text() {
@@ -133,7 +131,7 @@ fn reply_without_groups_is_an_error() {
 fn normalize_keeps_valid_groups_in_order() {
     let groups = normalize_groups(
         vec![group("A", &["a.rs"]), group("B", &["b.rs"])],
-        &paths(&["a.rs", "b.rs"]),
+        &strings(&["a.rs", "b.rs"]),
     );
     assert_eq!(groups, vec![group("A", &["a.rs"]), group("B", &["b.rs"])]);
 }
@@ -146,14 +144,14 @@ fn normalize_drops_unknown_and_repeated_files_and_empty_groups() {
             group("B", &["a.rs"]),
             group("C", &[]),
         ],
-        &paths(&["a.rs"]),
+        &strings(&["a.rs"]),
     );
     assert_eq!(groups, vec![group("A", &["a.rs"])]);
 }
 
 #[test]
 fn normalize_names_unnamed_groups() {
-    let groups = normalize_groups(vec![group("  ", &["a.rs"])], &paths(&["a.rs"]));
+    let groups = normalize_groups(vec![group("  ", &["a.rs"])], &strings(&["a.rs"]));
     assert_eq!(groups, vec![group(UNNAMED_GROUP, &["a.rs"])]);
 }
 
@@ -161,13 +159,13 @@ fn normalize_names_unnamed_groups() {
 fn normalize_puts_missing_files_in_ungrouped() {
     let groups = normalize_groups(
         vec![group("A", &["a.rs"])],
-        &paths(&["a.rs", "b.rs", "c.rs"]),
+        &strings(&["a.rs", "b.rs", "c.rs"]),
     );
     assert_eq!(
         groups,
         vec![group("A", &["a.rs"]), group(UNGROUPED, &["b.rs", "c.rs"])]
     );
-    let groups = normalize_groups(Vec::new(), &paths(&["a.rs"]));
+    let groups = normalize_groups(Vec::new(), &strings(&["a.rs"]));
     assert_eq!(groups, vec![group(UNGROUPED, &["a.rs"])]);
     assert_eq!(normalize_groups(Vec::new(), &[]), Vec::new());
 }
@@ -188,6 +186,7 @@ fn debug_output_hides_the_grouping_api_key() {
         url: "http://x".to_string(),
         api_key: api_key.to_string(),
         model: "m".to_string(),
+        timeout: Duration::from_secs(5),
     };
     let shown = format!("{:?}", api("secret"));
     assert!(!shown.contains("secret"), "{shown}");

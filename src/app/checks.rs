@@ -156,47 +156,48 @@ pub(super) fn classify(
 ) -> Classified {
     let mut jobs = Vec::new();
     let mut cached_keys = HashSet::new();
-    let verdicts = files
-        .iter()
-        .enumerate()
-        .map(|(file_index, file)| {
-            let FileContent::Hunks(hunks) = &file.content else {
-                return Vec::new();
-            };
-            hunks
-                .iter()
-                .enumerate()
-                .map(|(hunk_index, hunk)| {
-                    let key = cache_key(&config.host, &config.model, &file.path, hunk);
-                    if let Some(check) = cache.get(&key) {
-                        let verdict =
-                            verdict_from_probability(check.probability, config.thresholds);
-                        cached_keys.insert(key);
-                        return verdict;
-                    }
-                    if let Some(error) = failed.get(&key) {
-                        return Verdict::Unchecked(error.clone());
-                    }
-                    if api_key_missing(config) {
-                        return Verdict::Unchecked(EMPTY_API_KEY.into());
-                    }
-                    let hunk_text = hunk.text();
-                    if hunk_text.len() > MAX_HUNK_BYTES {
-                        return Verdict::Unchecked(HUNK_TOO_LARGE.into());
-                    }
-                    jobs.push(HunkJob {
-                        generation,
-                        file_index,
-                        hunk_index,
-                        path: file.path.clone(),
-                        hunk_text,
-                        cache_key: key,
-                    });
-                    Verdict::Checking
-                })
-                .collect()
-        })
-        .collect();
+    let mut verdicts = Vec::new();
+    for (file_index, file) in files.iter().enumerate() {
+        let mut file_verdicts = Vec::new();
+        let hunks = match &file.content {
+            FileContent::Hunks(hunks) => hunks.as_slice(),
+            _ => &[],
+        };
+        for (hunk_index, hunk) in hunks.iter().enumerate() {
+            let key = cache_key(&config.host, &config.model, &file.path, hunk);
+            if let Some(check) = cache.get(&key) {
+                file_verdicts.push(verdict_from_probability(
+                    check.probability,
+                    config.thresholds,
+                ));
+                cached_keys.insert(key);
+                continue;
+            }
+            if let Some(error) = failed.get(&key) {
+                file_verdicts.push(Verdict::Unchecked(error.clone()));
+                continue;
+            }
+            if api_key_missing(config) {
+                file_verdicts.push(Verdict::Unchecked(EMPTY_API_KEY.into()));
+                continue;
+            }
+            let hunk_text = hunk.text();
+            if hunk_text.len() > MAX_HUNK_BYTES {
+                file_verdicts.push(Verdict::Unchecked(HUNK_TOO_LARGE.into()));
+                continue;
+            }
+            jobs.push(HunkJob {
+                generation,
+                file_index,
+                hunk_index,
+                path: file.path.clone(),
+                hunk_text,
+                cache_key: key,
+            });
+            file_verdicts.push(Verdict::Checking);
+        }
+        verdicts.push(file_verdicts);
+    }
     Classified {
         verdicts,
         jobs,

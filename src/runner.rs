@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Child, Command, Stdio};
@@ -8,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use signal_hook::consts::SIGINT;
 
-/// How long `gh`, `git` and `claude` may run before they are stopped.
+/// How long `gh` and `git` may run before they are stopped.
 pub const COMMAND_TIMEOUT: Duration = Duration::from_secs(180);
 /// How long output is still read after a program exits: a child it left behind (like the
 /// browser `gh pr view --web` opens) can keep the pipes open for much longer.
@@ -27,6 +28,8 @@ pub struct SystemRunner {
     /// A program still running after this long is killed. `None` is for programs on the
     /// terminal, which may ask the user something and take any time.
     timeout: Option<Duration>,
+    /// Programs with a timeout of their own, like the `claude` that groups files.
+    program_timeouts: HashMap<String, Duration>,
     /// Programs started and not finished yet, so `stop_all` can kill them.
     running: Mutex<Vec<Arc<Mutex<Child>>>>,
     /// Set by `stop_all`: no program starts after it.
@@ -43,9 +46,16 @@ impl SystemRunner {
         SystemRunner::with_timeout(None)
     }
 
+    /// Gives `program` its own `timeout` instead of the runner's.
+    pub fn with_program_timeout(mut self, program: &str, timeout: Duration) -> SystemRunner {
+        self.program_timeouts.insert(program.to_string(), timeout);
+        self
+    }
+
     fn with_timeout(timeout: Option<Duration>) -> SystemRunner {
         SystemRunner {
             timeout,
+            program_timeouts: HashMap::new(),
             running: Mutex::new(Vec::new()),
             stopping: AtomicBool::new(false),
         }
@@ -67,6 +77,7 @@ impl SystemRunner {
         child: &Mutex<Child>,
     ) -> Result<std::process::ExitStatus, String> {
         let start = Instant::now();
+        let timeout = self.program_timeouts.get(program).copied().or(self.timeout);
         loop {
             if let Some(status) = locked(child)
                 .try_wait()
@@ -74,7 +85,7 @@ impl SystemRunner {
             {
                 return Ok(status);
             }
-            if let Some(timeout) = self.timeout
+            if let Some(timeout) = timeout
                 && start.elapsed() >= timeout
             {
                 let _ = locked(child).kill();

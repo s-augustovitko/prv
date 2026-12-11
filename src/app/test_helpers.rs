@@ -10,7 +10,7 @@ use crate::layout::{review_areas, screen_areas};
 use crate::review::ReviewState;
 use crate::store::Store;
 use crate::test_support::{
-    TempDir, config, file, file_with_hunks, group, hunk, pr_ref, pull_request, summary,
+    TempDir, config, file, file_with_hunks, group, hunk, pr_ref, pull_request, string_set, summary,
 };
 use crate::worker::{HunkJob, WorkerMessage};
 
@@ -34,7 +34,7 @@ pub(super) fn press_with(app: &mut App, code: KeyCode, modifiers: KeyModifiers) 
 pub(super) fn local_changes(staged: &[&str]) -> PullRequest {
     let mut changes = sample_pr();
     changes.source = Source::Local("/repo".to_string());
-    changes.staged = Some(staged.iter().map(|path| (*path).to_string()).collect());
+    changes.staged = Some(string_set(staged));
     changes
 }
 
@@ -65,7 +65,7 @@ pub(super) fn open(app: &mut App) -> Vec<HunkJob> {
 pub(super) fn loaded(app: &App, result: Result<PullRequest, String>) -> WorkerMessage {
     WorkerMessage::PrLoaded {
         request: app.pr_request,
-        result,
+        result: result.map(Box::new),
     }
 }
 

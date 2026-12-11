@@ -166,7 +166,7 @@ fn esc_while_a_pr_loads_goes_back_to_the_pr_list() {
     assert_eq!(press(&mut app, KeyCode::Esc), [Effect::ListPrs]);
     app.handle_message(WorkerMessage::PrLoaded {
         request: stale_request,
-        result: Ok(sample_pr()),
+        result: Ok(Box::new(sample_pr())),
     });
     assert!(matches!(&app.screen, Screen::Loading(Loading::PrList)));
     assert_eq!(

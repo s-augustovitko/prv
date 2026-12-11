@@ -6,8 +6,6 @@ const QUESTION_INSTRUCTIONS: &str = "Is this diff hunk a no-op, meaning it does 
 const NOOP_CRITERION: &str = "No-op: only formatting, whitespace, line wrapping, import ordering, quote or semicolon style, reordering that has no effect, comment edits, or renaming a variable, function or field consistently.";
 const REAL_CRITERION: &str = "Real change: behavior, values, strings, logic, dependencies, data or test expectations differ in any way.";
 pub const MAX_HUNK_BYTES: usize = 60 * 1024;
-/// Local Clef's first model load is slow.
-pub const CLEF_TIMEOUT: Duration = Duration::from_secs(180);
 
 const UNEXPECTED_RESPONSE: &str = "Ollama: unexpected response";
 const MAX_DETAIL_CHARS: usize = 120;

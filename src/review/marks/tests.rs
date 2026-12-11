@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use crate::diff::FileContent;
 use crate::review::test_helpers::{BINARY, CODE, UNIT, state, state_with};
-use crate::review::{MarkKind, Tab};
+use crate::review::{MarkKind, ReviewProgress, Row, Tab};
 use crate::store::FileMarks;
 use crate::test_support::{group, hunk};
 use crate::verdict::Verdict;
@@ -215,5 +215,63 @@ fn the_staged_file_count_adds_fully_and_partly_staged_files() {
         state_with(|_| {}).staged_file_count(),
         0,
         "a PR stages nothing"
+    );
+}
+
+fn src_folder() -> Row {
+    Row::Folder {
+        group: None,
+        path: "src".to_string(),
+    }
+}
+
+#[test]
+fn review_progress_tells_none_some_or_all_files_of_a_row_reviewed() {
+    let mut state = state_with(|pr| pr.files[BINARY].path = "src/logo.png".to_string());
+    assert_eq!(
+        state.review_progress(&src_folder()),
+        ReviewProgress::Unreviewed
+    );
+    assert_eq!(
+        state.review_progress(&Row::File(CODE)),
+        ReviewProgress::Unreviewed
+    );
+    state.set_reviewed(CODE, MarkKind::Real, true);
+    assert_eq!(state.review_progress(&src_folder()), ReviewProgress::Partly);
+    assert_eq!(
+        state.review_progress(&Row::File(CODE)),
+        ReviewProgress::Reviewed
+    );
+    state.set_reviewed(BINARY, MarkKind::Real, true);
+    assert_eq!(
+        state.review_progress(&src_folder()),
+        ReviewProgress::Reviewed
+    );
+}
+
+#[test]
+fn a_partly_staged_file_makes_its_row_and_folders_partly_reviewed() {
+    let state = state_with(|pr| {
+        pr.staged = Some(HashSet::new());
+        pr.partly_staged = HashSet::from(["src/a.rs".to_string()]);
+    });
+    assert_eq!(
+        state.review_progress(&Row::File(CODE)),
+        ReviewProgress::Partly
+    );
+    assert_eq!(state.review_progress(&src_folder()), ReviewProgress::Partly);
+    assert_eq!(
+        state.review_progress(&Row::File(BINARY)),
+        ReviewProgress::Unreviewed
+    );
+}
+
+#[test]
+fn a_group_with_some_files_staged_is_partly_reviewed() {
+    let mut state = state_with(|pr| pr.staged = Some(HashSet::from(["src/a.rs".to_string()])));
+    state.groups = Some(vec![group("Core", &["src/a.rs", "logo.png"])]);
+    assert_eq!(
+        state.review_progress(&Row::GroupHeading(0)),
+        ReviewProgress::Partly
     );
 }

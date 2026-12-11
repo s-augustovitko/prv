@@ -2,6 +2,7 @@ use ratatui::crossterm::event::KeyCode;
 
 use crate::github::source::{PrArg, PrRef, Source};
 use crate::local::actions::GitAction;
+use crate::local::watch::Change;
 use crate::store::Marks;
 
 use super::App;
@@ -180,6 +181,57 @@ impl App {
             self.status = WAIT_FOR_ACTION.into();
         }
         busy
+    }
+
+    /// Refreshes the local changes after their files changed, unless git runs or reloads them.
+    pub(super) fn files_changed(&mut self, result: Result<Change, String>) -> Vec<Effect> {
+        let change = match result {
+            Ok(change) => change,
+            Err(error) => {
+                self.status = error;
+                // The next load watches again.
+                self.watched_root = None;
+                return Vec::new();
+            }
+        };
+        if self.local_root().is_none() {
+            return Vec::new();
+        }
+        if self.busy != Busy::Idle {
+            // A file change says more than an index change, so it is kept.
+            if self.pending_change != Some(Change::Files) {
+                self.pending_change = Some(change);
+            }
+            return Vec::new();
+        }
+        // prv's own git commands change the index, and their reload already shows it.
+        if let (Change::Index(stamp), Screen::Review(state)) = (change, &self.screen)
+            && Some(stamp) == state.pr().index_stamp
+        {
+            return Vec::new();
+        }
+        vec![self.open_pr(PrArg::Local)]
+    }
+
+    /// Handles a change seen while a git command ran, once nothing runs anymore.
+    pub(super) fn pending_change_effects(&mut self) -> Vec<Effect> {
+        if self.busy != Busy::Idle {
+            return Vec::new();
+        }
+        let Some(change) = self.pending_change.take() else {
+            return Vec::new();
+        };
+        self.files_changed(Ok(change))
+    }
+
+    /// Watches the files of the local changes under review, the first time they open.
+    pub(super) fn watch_effect(&mut self) -> Option<Effect> {
+        if self.watched_root.is_some() {
+            return None;
+        }
+        let root = self.local_root()?;
+        self.watched_root = Some(root.clone());
+        Some(Effect::WatchFiles { root })
     }
 
     /// The root of the local changes under review.

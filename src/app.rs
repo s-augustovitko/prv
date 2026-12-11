@@ -10,6 +10,7 @@ use crate::layout::{inside_border, review_areas, screen_areas, window_start};
 use crate::config::{Config, Provider};
 use crate::github::PullRequest;
 use crate::github::source::{PrArg, PrRef};
+use crate::local::watch::Change;
 use crate::review::{ReviewState, Row};
 use crate::store::{ClefCache, Store};
 use crate::worker::{CheckSlots, WorkerMessage};
@@ -59,6 +60,10 @@ pub struct App {
     pub approve_prompt: Option<PrRef>,
     /// Whether a git command or an approval runs, so a second one waits.
     busy: Busy,
+    /// The local changes whose files are watched for changes.
+    watched_root: Option<String>,
+    /// A change seen while a git command ran, handled once its reload lands.
+    pending_change: Option<Change>,
     /// When and on which list row the last click landed, to tell a double click.
     last_click: Option<(Instant, Row)>,
     pub generation: Arc<AtomicU64>,
@@ -90,9 +95,11 @@ impl App {
             committing: None,
             approve_prompt: None,
             busy: Busy::Idle,
+            watched_root: None,
+            pending_change: None,
             last_click: None,
             generation: Arc::new(AtomicU64::new(0)),
-            check_slots: Arc::new(CheckSlots::default()),
+            check_slots: Arc::new(CheckSlots::new(config.clef_workers)),
             pr_request: 0,
             group_request: 0,
             group_request_pr_key: String::new(),
@@ -197,7 +204,7 @@ impl App {
         }
         match msg {
             WorkerMessage::PrLoaded { request, .. } if request != self.pr_request => {}
-            WorkerMessage::PrLoaded { result: Ok(pr), .. } => return self.open_review(pr),
+            WorkerMessage::PrLoaded { result: Ok(pr), .. } => return self.open_review(*pr),
             WorkerMessage::PrLoaded { result: Err(e), .. }
                 if matches!(self.screen, Screen::Review(_)) =>
             {
@@ -215,6 +222,7 @@ impl App {
             WorkerMessage::BrowserOpened(Err(e)) => self.status = e,
             WorkerMessage::BrowserOpened(Ok(())) => {}
             WorkerMessage::ActionDone(result) => return self.action_done(result),
+            WorkerMessage::FilesChanged(result) => return self.files_changed(result),
         }
         Vec::new()
     }
@@ -251,7 +259,7 @@ impl App {
         let failed = self.failed_checks(&pr.source);
         let classified = classify(&self.cache, &self.config, &pr.files, generation, &failed);
         note_cache_use(&mut self.cache, &classified.cached_keys);
-        let mut state = ReviewState::new(pr, classified.verdicts, marks);
+        let mut state = ReviewState::new(pr, classified.verdicts, marks, &self.config.test_folders);
         state.groups = saved_groups(&self.store, &state);
         match &self.screen {
             Screen::Review(old) if old.pr().source == state.pr().source => {
@@ -268,7 +276,10 @@ impl App {
             self.status.clone_from(notice);
         }
         self.screen = Screen::Review(Box::new(state));
-        self.check_effects(classified.jobs)
+        let mut effects = self.check_effects(classified.jobs);
+        effects.extend(self.watch_effect());
+        effects.extend(self.pending_change_effects());
+        effects
     }
 
     fn save_cache(&mut self) {

@@ -1,8 +1,11 @@
-use std::fs;
+use std::fs::{self, File};
 use std::os::unix::fs::symlink;
 
 use super::*;
-use crate::test_support::{FakeRunner, TempDir, hunk};
+use crate::local::test_helpers::root_of;
+use crate::local::watch::index_stamp;
+use crate::test_support::{FakeRunner, TempDir, hunk, string_set};
+use untracked::{BINARY_CHECK_BYTES, MAX_HASHED_BYTES, MAX_UNTRACKED_FILE_BYTES, NO_NEWLINE};
 
 const DIFF: &str =
     "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1 +1 @@\n-old\n+new";
@@ -45,8 +48,27 @@ fn git_with_index(diff: &str, unstaged: &str, staged: &str, unmerged: &str) -> F
     FakeRunner::new(replies.into_iter().map(Ok).collect())
 }
 
-fn root_of(dir: &TempDir) -> String {
-    dir.path().to_str().unwrap().to_string()
+/// Like `git_with_index`, then answering `git diff --cached` and `git diff` of the partly staged
+/// files with `staged_diff` and `unstaged_diff`.
+fn git_with_split(
+    diff: &str,
+    unstaged: &str,
+    staged: &str,
+    staged_diff: &str,
+    unstaged_diff: &str,
+) -> FakeRunner {
+    let replies = [
+        "/repo\n",
+        "abc123\n",
+        diff,
+        "",
+        unstaged,
+        staged,
+        "",
+        staged_diff,
+        unstaged_diff,
+    ];
+    FakeRunner::new(replies.into_iter().map(Ok).collect())
 }
 
 /// Limits small enough to reach in a test.
@@ -83,7 +105,16 @@ fn local_changes_are_the_diff_since_head_plus_untracked_files() {
         FileContent::Hunks(vec![hunk("@@ -0,0 +1,2 @@", &["+first", "+second"])])
     );
     let args = runner.args();
-    assert_eq!(args[0], ["rev-parse", "--show-toplevel"]);
+    assert_eq!(
+        args[0],
+        [
+            "rev-parse",
+            "--show-toplevel",
+            "--path-format=absolute",
+            "--git-path",
+            "index"
+        ]
+    );
     assert_eq!(
         args[1],
         ["-C", &root, "rev-parse", "--verify", "--quiet", "HEAD"]
@@ -128,14 +159,10 @@ fn staged_in(runner: &FakeRunner) -> Option<HashSet<String>> {
         .staged
 }
 
-fn paths(paths: &[&str]) -> HashSet<String> {
-    paths.iter().map(|path| (*path).to_string()).collect()
-}
-
 #[test]
 fn a_file_with_nothing_unstaged_is_staged() {
     let runner = git_in("/repo", "", "", &[]);
-    assert_eq!(staged_in(&runner), Some(paths(&["src/a.rs"])));
+    assert_eq!(staged_in(&runner), Some(string_set(&["src/a.rs"])));
     assert_eq!(
         runner.args()[4],
         ["-C", "/repo", "diff", "--name-only", "-z", "--no-renames"]
@@ -145,19 +172,19 @@ fn a_file_with_nothing_unstaged_is_staged() {
 #[test]
 fn a_file_with_unstaged_changes_is_not_staged() {
     let runner = git_in("/repo", "", "src/a.rs\0", &[]);
-    assert_eq!(staged_in(&runner), Some(paths(&[])));
+    assert_eq!(staged_in(&runner), Some(string_set(&[])));
 }
 
 #[test]
 fn a_rename_with_its_old_path_unstaged_is_not_staged() {
     let runner = git_in_diff("/repo", RENAME_DIFF, "", "old.rs\0", &[]);
-    assert_eq!(staged_in(&runner), Some(paths(&[])));
+    assert_eq!(staged_in(&runner), Some(string_set(&[])));
 }
 
 #[test]
 fn a_rename_with_nothing_unstaged_is_staged() {
     let runner = git_in_diff("/repo", RENAME_DIFF, "", "", &[]);
-    assert_eq!(staged_in(&runner), Some(paths(&["new.rs"])));
+    assert_eq!(staged_in(&runner), Some(string_set(&["new.rs"])));
 }
 
 #[test]
@@ -169,7 +196,7 @@ fn a_staged_file_gone_from_disk_is_shown_unstaged() {
         file_named(&changes, "secret.txt").content,
         FileContent::NoTextChanges
     );
-    assert_eq!(changes.staged, Some(paths(&["src/a.rs"])));
+    assert_eq!(changes.staged, Some(string_set(&["src/a.rs"])));
 }
 
 #[test]
@@ -186,10 +213,13 @@ fn a_renamed_files_old_path_is_not_shown_again() {
 
 #[test]
 fn a_file_with_staged_and_unstaged_changes_is_partly_staged() {
-    let runner = git_with_index(DIFF, "src/a.rs\0", "src/a.rs\0", "");
+    let runner = git_with_split(DIFF, "src/a.rs\0", "src/a.rs\0", DIFF, "");
     let changes = fetch_local_changes(&runner, UntrackedLimits::default()).unwrap();
-    assert_eq!(changes.partly_staged, paths(&["src/a.rs"]));
-    assert_eq!(changes.staged, Some(paths(&[])));
+    assert_eq!(changes.partly_staged, string_set(&["src/a.rs"]));
+    let split = &changes.split_hunks["src/a.rs"];
+    assert_eq!(split.staged, [hunk("@@ -1 +1 @@", &["-old", "+new"])]);
+    assert_eq!(split.unstaged, []);
+    assert_eq!(changes.staged, Some(string_set(&[])));
     let args = runner.args();
     assert_eq!(
         args[5],
@@ -221,18 +251,22 @@ fn a_file_changed_only_on_one_side_is_not_partly_staged() {
     for (unstaged, staged) in [("", "src/a.rs\0"), ("src/a.rs\0", "")] {
         let runner = git_with_index(DIFF, unstaged, staged, "");
         let changes = fetch_local_changes(&runner, UntrackedLimits::default()).unwrap();
-        assert_eq!(changes.partly_staged, paths(&[]), "{unstaged:?} {staged:?}");
+        assert_eq!(
+            changes.partly_staged,
+            string_set(&[]),
+            "{unstaged:?} {staged:?}"
+        );
     }
 }
 
 #[test]
 fn a_rename_is_partly_staged_under_its_old_or_new_path() {
-    let runner = git_with_index(RENAME_DIFF, "new.rs\0", "old.rs\0new.rs\0", "");
+    let runner = git_with_split(RENAME_DIFF, "new.rs\0", "old.rs\0new.rs\0", "", "");
     let changes = fetch_local_changes(&runner, UntrackedLimits::default()).unwrap();
-    assert_eq!(changes.partly_staged, paths(&["new.rs"]));
-    let runner = git_with_index(RENAME_DIFF, "old.rs\0", "new.rs\0", "");
+    assert_eq!(changes.partly_staged, string_set(&["new.rs"]));
+    let runner = git_with_split(RENAME_DIFF, "old.rs\0", "new.rs\0", "", "");
     let changes = fetch_local_changes(&runner, UntrackedLimits::default()).unwrap();
-    assert_eq!(changes.partly_staged, paths(&["new.rs"]));
+    assert_eq!(changes.partly_staged, string_set(&["new.rs"]));
 }
 
 #[test]
@@ -246,8 +280,8 @@ fn a_file_removed_from_the_index_but_on_disk_is_partly_staged() {
     let runner = FakeRunner::new(replies.into_iter().map(Ok).collect());
     let changes = fetch_local_changes(&runner, UntrackedLimits::default()).unwrap();
     assert_eq!(changes.files.len(), 1);
-    assert_eq!(changes.partly_staged, paths(&["keep.txt"]));
-    assert_eq!(changes.staged, Some(paths(&[])));
+    assert_eq!(changes.partly_staged, string_set(&["keep.txt"]));
+    assert_eq!(changes.staged, Some(string_set(&[])));
 }
 
 #[test]
@@ -258,25 +292,29 @@ fn an_untracked_file_not_in_the_staged_listing_is_not_partly_staged() {
     let replies = [&root, "abc", DIFF, "notes.txt\0", "", "src/a.rs\0", ""];
     let runner = FakeRunner::new(replies.into_iter().map(Ok).collect());
     let changes = fetch_local_changes(&runner, UntrackedLimits::default()).unwrap();
-    assert_eq!(changes.partly_staged, paths(&[]));
+    assert_eq!(changes.partly_staged, string_set(&[]));
 }
 
 #[test]
 fn files_in_conflict_are_read_from_the_unmerged_listing() {
     let runner = git_with_index(DIFF, "src/a.rs\0", "src/a.rs\0", "src/a.rs\0");
     let changes = fetch_local_changes(&runner, UntrackedLimits::default()).unwrap();
-    assert_eq!(changes.conflicted, paths(&["src/a.rs"]));
+    assert_eq!(changes.conflicted, string_set(&["src/a.rs"]));
     let runner = git_with_index(DIFF, "", "src/a.rs\0", "");
     let changes = fetch_local_changes(&runner, UntrackedLimits::default()).unwrap();
-    assert_eq!(changes.conflicted, paths(&[]), "once staged it is resolved");
+    assert_eq!(
+        changes.conflicted,
+        string_set(&[]),
+        "once staged it is resolved"
+    );
 }
 
 #[test]
 fn a_file_in_conflict_is_not_partly_staged() {
     let runner = git_with_index(DIFF, "src/a.rs\0", "src/a.rs\0", "src/a.rs\0");
     let changes = fetch_local_changes(&runner, UntrackedLimits::default()).unwrap();
-    assert_eq!(changes.partly_staged, paths(&[]));
-    assert_eq!(changes.staged, Some(paths(&[])));
+    assert_eq!(changes.partly_staged, string_set(&[]));
+    assert_eq!(changes.staged, Some(string_set(&[])));
 }
 
 #[test]
@@ -291,7 +329,7 @@ fn a_failing_unmerged_listing_means_no_conflicts() {
         Err("listing failed"),
     ]);
     let changes = fetch_local_changes(&runner, UntrackedLimits::default()).unwrap();
-    assert_eq!(changes.conflicted, paths(&[]));
+    assert_eq!(changes.conflicted, string_set(&[]));
 }
 
 #[test]
@@ -315,7 +353,7 @@ fn an_untracked_file_is_never_staged() {
     let dir = TempDir::new();
     fs::write(dir.path().join("notes.txt"), "text\n").unwrap();
     let runner = git_in(&root_of(&dir), "notes.txt\0", "", &[]);
-    assert_eq!(staged_in(&runner), Some(paths(&["src/a.rs"])));
+    assert_eq!(staged_in(&runner), Some(string_set(&["src/a.rs"])));
 }
 
 #[test]
@@ -327,31 +365,6 @@ fn without_untracked_files_only_the_diff_is_shown() {
     )
     .unwrap();
     assert_eq!(changes.files.len(), 1);
-}
-
-#[test]
-fn a_file_without_a_final_newline_says_so_like_git() {
-    assert_eq!(
-        added_lines("a\nb"),
-        FileContent::Hunks(vec![hunk("@@ -0,0 +1,2 @@", &["+a", "+b", NO_NEWLINE])])
-    );
-    assert_eq!(
-        added_lines("a\n"),
-        FileContent::Hunks(vec![hunk("@@ -0,0 +1 @@", &["+a"])])
-    );
-    assert_eq!(added_lines(""), FileContent::NoTextChanges);
-}
-
-#[test]
-fn a_lone_carriage_return_at_the_end_is_dropped_like_git() {
-    assert_eq!(
-        added_lines("a\r\nb\r"),
-        FileContent::Hunks(vec![hunk("@@ -0,0 +1,2 @@", &["+a", "+b", NO_NEWLINE])])
-    );
-    assert_eq!(
-        added_lines("a\r"),
-        FileContent::Hunks(vec![hunk("@@ -0,0 +1 @@", &["+a", NO_NEWLINE])])
-    );
 }
 
 #[test]
@@ -406,34 +419,6 @@ fn a_big_file_counts_as_1_mib_towards_the_byte_limit() {
     assert_eq!(changes.notice, None, "{files} MiB counted");
     let last = file_named(&changes, &format!("{:02}.log", files - 1));
     assert_eq!(last.content, FileContent::TooLarge);
-}
-
-#[test]
-fn a_file_that_grew_past_the_limit_is_too_large() {
-    let dir = TempDir::new();
-    let root = root_of(&dir);
-    let path = dir.path().join("grows.log");
-    let big = vec![b'x'; usize::try_from(MAX_UNTRACKED_FILE_BYTES).unwrap() + 1];
-    fs::write(&path, big).unwrap();
-    let runner = FakeRunner::new(vec![Ok("2222222bbbb\n")]);
-    let grown = regular_file(&runner, &root, "grows.log", &path, 1);
-    assert_eq!(
-        (grown.content, grown.content_id.as_deref()),
-        (FileContent::TooLarge, Some("2222222"))
-    );
-}
-
-#[test]
-fn an_unreadable_file_is_not_read() {
-    let dir = TempDir::new();
-    let root = root_of(&dir);
-    let runner = FakeRunner::new(Vec::new());
-    let path = dir.path().join("gone.txt");
-    let unreadable = regular_file(&runner, &root, "gone.txt", &path, 5);
-    assert_eq!(
-        (unreadable.content, unreadable.content_id),
-        (FileContent::NotRead, None)
-    );
 }
 
 #[test]
@@ -713,4 +698,27 @@ fn the_notice_names_what_was_left_out() {
             "3 untracked files not read, 5 untracked files not listed: add generated files to .gitignore"
         )
     );
+}
+
+#[test]
+fn the_index_stamp_is_read_from_the_index_git_names() {
+    let dir = TempDir::new();
+    let root = root_of(&dir);
+    let index = dir.path().join("index");
+    fs::write(&index, "index").unwrap();
+    let top_level = format!("{root}\n{}\n", index.display());
+    let runner = git_in(&top_level, "", "", &[]);
+    let changes = fetch_local_changes(&runner, UntrackedLimits::default()).unwrap();
+    assert_eq!(changes.source, Source::Local(root));
+    assert!(changes.index_stamp.is_some());
+    assert_eq!(changes.index_stamp, index_stamp(&index));
+}
+
+#[test]
+fn a_missing_index_path_gives_no_index_stamp() {
+    let dir = TempDir::new();
+    let root = root_of(&dir);
+    let runner = git_in(&root, "", "", &[]);
+    let changes = fetch_local_changes(&runner, UntrackedLimits::default()).unwrap();
+    assert_eq!(changes.index_stamp, None);
 }

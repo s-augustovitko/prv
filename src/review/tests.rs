@@ -1,5 +1,8 @@
+use crate::category::TestFolders;
 use crate::review::test_helpers::{BINARY, BLACKBOX, CODE, FORMATTING, FUNCTIONAL, UNIT, state};
-use crate::review::{MarkKind, Tab};
+use crate::review::{MarkKind, ReviewState, Tab};
+use crate::store::Marks;
+use crate::test_support::{file_with_hunks, hunk, pull_request};
 use crate::verdict::Verdict;
 
 #[test]
@@ -97,4 +100,21 @@ fn verdict_is_none_out_of_range() {
     assert_eq!(state.verdict(CODE, 1), Some(&Verdict::NoOp));
     assert_eq!(state.verdict(CODE, 9), None);
     assert_eq!(state.verdict(99, 0), None);
+}
+
+#[test]
+fn files_go_to_the_tab_of_the_configured_test_folders() {
+    let pr = pull_request(vec![
+        file_with_hunks("web/e2e/login.ts", vec![hunk("@@ -1 +1 @@", &["+a"])]),
+        file_with_hunks("integration-test/x.go", vec![hunk("@@ -1 +1 @@", &["+b"])]),
+    ]);
+    let test_folders = TestFolders {
+        functional: vec!["e2e".to_string()],
+        functional_top_level_guess: false,
+        ..TestFolders::default()
+    };
+    let verdicts = vec![vec![Verdict::Real], vec![Verdict::Real]];
+    let state = ReviewState::new(pr, verdicts, Marks::new(), &test_folders);
+    assert_eq!(state.files_in_tab(Tab::Functional), [0]);
+    assert_eq!(state.files_in_tab(Tab::Changes), [1]);
 }

@@ -7,6 +7,7 @@ use crate::app::test_helpers::{
 use crate::app::{App, Effect, GH_NEEDED, Screen};
 use crate::github::source::PrArg;
 use crate::local::actions::GitAction;
+use crate::local::watch::{Change, IndexStamp, index_stamp};
 use crate::store::Store;
 use crate::test_support::{TempDir, pr_ref};
 use crate::worker::WorkerMessage;
@@ -486,4 +487,192 @@ fn a_reopened_commit_waits_for_the_reload_and_keeps_its_message() {
         press(&mut app, KeyCode::Enter),
         git(GitAction::Commit("Fix".to_string()))
     );
+}
+
+fn watches_files(effects: &[Effect]) -> bool {
+    effects.contains(&Effect::WatchFiles {
+        root: "/repo".to_string(),
+    })
+}
+
+#[test]
+fn opening_local_changes_watches_their_files_once() {
+    let dir = TempDir::new();
+    let mut app = app(&dir);
+    let effects = app.handle_message(loaded(&app, Ok(local_changes(&[]))));
+    assert!(watches_files(&effects), "{effects:?}");
+    let effects = app.handle_message(loaded(&app, Ok(local_changes(&[]))));
+    assert!(!watches_files(&effects), "{effects:?}");
+}
+
+#[test]
+fn a_pr_is_never_watched() {
+    let dir = TempDir::new();
+    let mut app = app(&dir);
+    let effects = app.handle_message(loaded(&app, Ok(sample_pr())));
+    let watched: Vec<&Effect> = effects
+        .iter()
+        .filter(|effect| matches!(effect, Effect::WatchFiles { .. }))
+        .collect();
+    assert_eq!(watched, Vec::<&Effect>::new());
+}
+
+#[test]
+fn changed_files_refresh_the_local_changes_quietly() {
+    let dir = TempDir::new();
+    let mut app = app(&dir);
+    open_local(&mut app, &[]);
+    let effects = app.handle_message(WorkerMessage::FilesChanged(Ok(Change::Files)));
+    assert!(is_reloading_local_changes(&effects), "{effects:?}");
+    assert_eq!(app.status, "");
+}
+
+#[test]
+fn changed_files_wait_for_a_running_git_command_without_a_message() {
+    let dir = TempDir::new();
+    let mut app = app(&dir);
+    open_local(&mut app, &[]);
+    press(&mut app, KeyCode::Char(' '));
+    let effects = app.handle_message(WorkerMessage::FilesChanged(Ok(Change::Files)));
+    assert_eq!(effects, Vec::new());
+    assert_eq!(app.status, "");
+}
+
+#[test]
+fn changed_files_outside_local_changes_do_nothing() {
+    let dir = TempDir::new();
+    let mut app = app(&dir);
+    app.handle_message(loaded(&app, Ok(sample_pr())));
+    let effects = app.handle_message(WorkerMessage::FilesChanged(Ok(Change::Files)));
+    assert_eq!(effects, Vec::new());
+}
+
+#[test]
+fn a_failed_watch_is_shown_in_the_status_bar() {
+    let dir = TempDir::new();
+    let mut app = app(&dir);
+    open_local(&mut app, &[]);
+    let error = "cannot watch /repo for changes: too many open files".to_string();
+    let effects = app.handle_message(WorkerMessage::FilesChanged(Err(error.clone())));
+    assert_eq!(effects, Vec::new());
+    assert_eq!(app.status, error);
+}
+
+/// The stamp of a new file `name` in `dir`, standing in for git's index.
+fn stamp_of(dir: &TempDir, name: &str) -> IndexStamp {
+    let index = dir.path().join(name);
+    std::fs::write(&index, name).unwrap();
+    index_stamp(&index).unwrap()
+}
+
+/// Opens local changes loaded while git's index had `stamp`.
+fn open_local_with_index(app: &mut App, stamp: IndexStamp) {
+    let mut changes = local_changes(&[]);
+    changes.index_stamp = Some(stamp);
+    app.handle_message(loaded(app, Ok(changes)));
+}
+
+#[test]
+fn an_index_change_prv_already_loaded_is_skipped() {
+    let dir = TempDir::new();
+    let mut app = app(&dir);
+    let stamp = stamp_of(&dir, "index");
+    open_local_with_index(&mut app, stamp);
+    let effects = app.handle_message(WorkerMessage::FilesChanged(Ok(Change::Index(stamp))));
+    assert_eq!(effects, Vec::new());
+}
+
+#[test]
+fn an_index_change_after_the_load_refreshes() {
+    let dir = TempDir::new();
+    let mut app = app(&dir);
+    open_local_with_index(&mut app, stamp_of(&dir, "index"));
+    let newer = stamp_of(&dir, "index.new");
+    let effects = app.handle_message(WorkerMessage::FilesChanged(Ok(Change::Index(newer))));
+    assert!(is_reloading_local_changes(&effects), "{effects:?}");
+}
+
+#[test]
+fn an_index_change_refreshes_when_the_load_had_no_index() {
+    let dir = TempDir::new();
+    let mut app = app(&dir);
+    open_local(&mut app, &[]);
+    let stamp = stamp_of(&dir, "index");
+    let effects = app.handle_message(WorkerMessage::FilesChanged(Ok(Change::Index(stamp))));
+    assert!(is_reloading_local_changes(&effects), "{effects:?}");
+}
+
+/// Whether `effects` ask for the local changes again.
+fn reloads_local_changes(effects: &[Effect]) -> bool {
+    effects.iter().any(|effect| {
+        matches!(
+            effect,
+            Effect::OpenPr {
+                arg: PrArg::Local,
+                ..
+            }
+        )
+    })
+}
+
+#[test]
+fn a_file_change_during_a_git_command_refreshes_once_its_reload_lands() {
+    let dir = TempDir::new();
+    let mut app = app(&dir);
+    open_local(&mut app, &[]);
+    press(&mut app, KeyCode::Char(' '));
+    let effects = app.handle_message(WorkerMessage::FilesChanged(Ok(Change::Files)));
+    assert_eq!(effects, Vec::new());
+    app.handle_message(WorkerMessage::ActionDone(Ok(String::new())));
+    let effects = app.handle_message(loaded(&app, Ok(local_changes(&["src/a.rs"]))));
+    assert!(reloads_local_changes(&effects), "{effects:?}");
+    let effects = app.handle_message(loaded(&app, Ok(local_changes(&["src/a.rs"]))));
+    assert!(!reloads_local_changes(&effects), "only once: {effects:?}");
+}
+
+#[test]
+fn prvs_own_index_change_during_its_git_command_is_skipped_after_the_reload() {
+    let dir = TempDir::new();
+    let mut app = app(&dir);
+    open_local(&mut app, &[]);
+    press(&mut app, KeyCode::Char(' '));
+    let stamp = stamp_of(&dir, "index");
+    app.handle_message(WorkerMessage::FilesChanged(Ok(Change::Index(stamp))));
+    app.handle_message(WorkerMessage::ActionDone(Ok(String::new())));
+    let mut changes = local_changes(&["src/a.rs"]);
+    changes.index_stamp = Some(stamp);
+    let effects = app.handle_message(loaded(&app, Ok(changes)));
+    assert!(!reloads_local_changes(&effects), "{effects:?}");
+}
+
+#[test]
+fn a_file_change_wins_over_an_index_change_seen_during_the_same_git_command() {
+    let dir = TempDir::new();
+    let mut app = app(&dir);
+    open_local(&mut app, &[]);
+    press(&mut app, KeyCode::Char(' '));
+    let stamp = stamp_of(&dir, "index");
+    app.handle_message(WorkerMessage::FilesChanged(Ok(Change::Files)));
+    app.handle_message(WorkerMessage::FilesChanged(Ok(Change::Index(stamp))));
+    app.handle_message(WorkerMessage::ActionDone(Ok(String::new())));
+    let mut changes = local_changes(&["src/a.rs"]);
+    changes.index_stamp = Some(stamp);
+    let effects = app.handle_message(loaded(&app, Ok(changes)));
+    assert!(reloads_local_changes(&effects), "{effects:?}");
+}
+
+#[test]
+fn a_failed_watch_starts_again_on_the_next_load() {
+    let dir = TempDir::new();
+    let mut app = app(&dir);
+    open_local(&mut app, &[]);
+    app.handle_message(WorkerMessage::FilesChanged(Err(
+        "no watches left".to_string()
+    )));
+    let effects = app.handle_message(loaded(&app, Ok(local_changes(&[]))));
+    let watches = effects
+        .iter()
+        .filter(|effect| matches!(effect, Effect::WatchFiles { .. }))
+        .count();
+    assert_eq!(watches, 1, "{effects:?}");
 }

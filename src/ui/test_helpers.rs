@@ -7,6 +7,7 @@ use ratatui::style::Style;
 use ratatui::text::Line;
 
 use crate::app::{App, Screen};
+use crate::category::TestFolders;
 use crate::diff::FileContent;
 use crate::github::PullRequest;
 use crate::github::source::Source;
@@ -88,7 +89,7 @@ pub(super) fn review_state_with(change: impl FnOnce(&mut PullRequest)) -> Review
         Vec::new(),
     ];
     change(&mut pr);
-    ReviewState::new(pr, verdicts, Marks::new())
+    ReviewState::new(pr, verdicts, Marks::new(), &TestFolders::default())
 }
 
 /// The sample review with `src/a.rs` selected, below its `src` folder.

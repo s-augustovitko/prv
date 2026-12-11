@@ -5,7 +5,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use crate::layout::text_width;
-use crate::review::{MarkKind, ReviewState, Row, Tab, TreeRow};
+use crate::review::{MarkKind, ReviewProgress, ReviewState, Row, Tab, TreeRow};
 use crate::verdict::Verdict;
 
 use super::{full_width, highlight_if, panel};
@@ -45,18 +45,33 @@ pub(super) fn draw_file_list(
 /// One level of the tree, wide enough that a folder's files start past its checkbox.
 const INDENT: &str = "    ";
 
-fn checkbox(reviewed: bool) -> &'static str {
-    if reviewed { "[x]" } else { "[ ]" }
+fn checkbox(progress: ReviewProgress) -> &'static str {
+    match progress {
+        ReviewProgress::Unreviewed => "[ ]",
+        ReviewProgress::Partly => "[~]",
+        ReviewProgress::Reviewed => "[x]",
+    }
+}
+
+/// Green when reviewed or staged, yellow when only partly, the base color otherwise.
+fn progress_style(progress: ReviewProgress) -> Style {
+    match progress {
+        ReviewProgress::Unreviewed => Style::new(),
+        ReviewProgress::Partly => Style::new().fg(Color::Yellow),
+        ReviewProgress::Reviewed => Style::new().fg(Color::Green),
+    }
 }
 
 fn row_line(state: &ReviewState, tree_row: &TreeRow, width: usize) -> Line<'static> {
     let indent = INDENT.repeat(tree_row.depth);
+    let progress = state.review_progress(&tree_row.row);
     match &tree_row.row {
         Row::GroupHeading(_) => Line::from(folder_text(state, tree_row, width))
             .style(Style::new().fg(Color::White).bg(Color::Blue).bold()),
         Row::Folder { .. } => {
             let room = width.saturating_sub(indent.len());
             Line::from(format!("{indent}{}", folder_text(state, tree_row, room)))
+                .style(progress_style(progress))
         }
         Row::File(file) => {
             let file = *file;
@@ -66,13 +81,7 @@ fn row_line(state: &ReviewState, tree_row: &TreeRow, width: usize) -> Line<'stat
                 .into_iter()
                 .filter_map(|hunk| verdicts.get(hunk))
                 .collect();
-            let kind = MarkKind::for_tab(state.tab);
-            let checkbox = if state.is_partly_staged(file) {
-                "[~]"
-            } else {
-                checkbox(state.is_reviewed(file, kind))
-            };
-            let mut spans = vec![Span::raw(format!("{indent}{checkbox} "))];
+            let mut spans = vec![Span::raw(format!("{indent}{} ", checkbox(progress)))];
             if shown.iter().any(|v| **v == Verdict::NoOpWithWarning) {
                 spans.push(Span::raw("⚠ ").yellow());
             }
@@ -83,7 +92,7 @@ fn row_line(state: &ReviewState, tree_row: &TreeRow, width: usize) -> Line<'stat
             }
             let room = width.saturating_sub(spans.iter().map(Span::width).sum());
             spans.push(Span::raw(cut_left(&tree_row.name, room)));
-            Line::from(spans)
+            Line::from(spans).style(progress_style(progress))
         }
     }
 }
@@ -98,7 +107,8 @@ fn folder_text(state: &ReviewState, tree_row: &TreeRow, width: usize) -> String 
         .filter(|&&file| state.is_reviewed(file, kind))
         .count();
     let arrow = if tree_row.collapsed { "▶" } else { "▼" };
-    let start = format!("{arrow} {} ", checkbox(reviewed == files.len()));
+    let progress = state.review_progress(&tree_row.row);
+    let start = format!("{arrow} {} ", checkbox(progress));
     let count = format!("  {reviewed}/{}", files.len());
     let room = width.saturating_sub(text_width(&start) + text_width(&count));
     format!("{start}{}{count}", cut_left(&tree_row.name, room))

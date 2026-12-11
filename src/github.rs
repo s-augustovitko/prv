@@ -1,6 +1,9 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use crate::diff::{BLOB_ID_LENGTH, FileContent, FileDiff, parse_hunks, parse_unified_diff};
+use crate::diff::{
+    BLOB_ID_LENGTH, FileContent, FileDiff, StagedSplit, parse_hunks, parse_unified_diff,
+};
+use crate::local::watch::IndexStamp;
 use crate::runner::CommandRunner;
 use serde::Deserialize;
 use source::{PrArg, PrRef, Source};
@@ -84,6 +87,10 @@ pub struct PullRequest {
     pub staged: Option<HashSet<String>>,
     /// Local changes only: paths with some change staged and some not.
     pub partly_staged: HashSet<String>,
+    /// Local changes only: the staged and unstaged hunks of each partly staged file with text.
+    pub split_hunks: HashMap<String, StagedSplit>,
+    /// Local changes only: git's index as this load found it.
+    pub index_stamp: Option<IndexStamp>,
     /// Local changes only: paths git has in conflict.
     pub conflicted: HashSet<String>,
 }
@@ -199,6 +206,8 @@ pub fn fetch_pull_request(runner: &dyn CommandRunner, arg: &PrArg) -> Result<Pul
         notice: None,
         staged: None,
         partly_staged: HashSet::new(),
+        split_hunks: HashMap::new(),
+        index_stamp: None,
         conflicted: HashSet::new(),
     })
 }
@@ -219,10 +228,8 @@ fn fetch_files_from_api(runner: &dyn CommandRunner, pr: &PrRef) -> Result<Vec<Fi
         .into_iter()
         .flatten()
         .map(|file| {
-            // Without a patch, a renamed file with no changed lines is taken as a pure rename; any
-            // other file is binary or too large to show (binary files also report no changed
-            // lines). The API cannot tell more: a renamed binary whose content also changed shows
-            // as a rename, and a mode change or empty file (no patch either) as binary or too large.
+            // Without a patch, a rename with no changed lines is a pure rename and anything else
+            // is binary or too large: the API cannot tell a changed renamed binary apart.
             let pure_rename = file.status == "renamed" && file.changes == 0;
             let content = match file.patch.map(|patch| parse_hunks(&patch)) {
                 None if pure_rename => FileContent::NoTextChanges,

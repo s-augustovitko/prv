@@ -4,7 +4,15 @@ use crate::diff::{FileContent, FileDiff, Hunk};
 use crate::hashing::sha256_hex;
 use crate::store::FileMarks;
 
-use super::{MarkKind, ReviewState, Tab, file_hunks};
+use super::{MarkKind, ReviewState, Row, Tab, file_hunks};
+
+/// How much of a row's files are reviewed, or staged in local changes.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum ReviewProgress {
+    Unreviewed,
+    Partly,
+    Reviewed,
+}
 
 impl ReviewState {
     /// The tab bar texts, like "Changes 2/5".
@@ -42,8 +50,25 @@ impl ReviewState {
     }
 
     /// Local changes only: some of the file's changes are staged and some not.
-    pub fn is_partly_staged(&self, file: usize) -> bool {
+    fn is_partly_staged(&self, file: usize) -> bool {
         self.pr.partly_staged.contains(&self.pr.files[file].path)
+    }
+
+    /// Every file of `row` reviewed, some of them (or part of one, when partly staged), or none.
+    pub fn review_progress(&self, row: &Row) -> ReviewProgress {
+        let kind = MarkKind::for_tab(self.tab);
+        let files = self.row_files(row);
+        let reviewed = files
+            .iter()
+            .filter(|&&file| self.is_reviewed(file, kind))
+            .count();
+        if reviewed == files.len() {
+            ReviewProgress::Reviewed
+        } else if reviewed > 0 || files.iter().any(|&file| self.is_partly_staged(file)) {
+            ReviewProgress::Partly
+        } else {
+            ReviewProgress::Unreviewed
+        }
     }
 
     /// Local changes only: git has the file in conflict.
@@ -113,9 +138,8 @@ pub(super) fn file_hash(file: &FileDiff) -> String {
     sha256_hex(&parts)
 }
 
-/// Marks a file without hunks, so its hashes differ by what kind of file it is.
-/// Binary and too large files share a tag: GitHub's files API reports both without a patch, so
-/// a file keeps its mark whichever source loaded it.
+/// Tags a file without hunks by its kind. Binary and too large files share a tag because
+/// GitHub's files API cannot tell them apart, so a mark survives either source.
 fn content_tag(content: &FileContent) -> Option<&'static str> {
     match content {
         FileContent::Hunks(_) => None,

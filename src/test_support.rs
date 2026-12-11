@@ -7,11 +7,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 
+use crate::app::Effect;
 use crate::config::Config;
 use crate::diff::{FileContent, FileDiff, Hunk};
 use crate::github::source::{PrRef, Source};
 use crate::github::{PrSummary, PullRequest};
 use crate::grouping::Group;
+use crate::local::actions::GitAction;
 use crate::runner::CommandRunner;
 
 /// A fresh directory under the system temp dir, deleted on drop.
@@ -91,10 +93,28 @@ impl CommandRunner for FakeRunner {
     }
 }
 
+/// A git command on the local changes in `/repo`.
+pub fn git_effect(action: GitAction) -> Effect {
+    Effect::Git {
+        root: "/repo".to_string(),
+        action,
+    }
+}
+
+/// `list` as owned strings.
+pub fn strings(list: &[&str]) -> Vec<String> {
+    list.iter().map(|item| (*item).to_string()).collect()
+}
+
+/// `list` as a set of owned strings.
+pub fn string_set(list: &[&str]) -> HashSet<String> {
+    list.iter().map(|item| (*item).to_string()).collect()
+}
+
 pub fn hunk(header: &str, lines: &[&str]) -> Hunk {
     Hunk {
         header: header.to_string(),
-        lines: lines.iter().map(|line| (*line).to_string()).collect(),
+        lines: strings(lines),
     }
 }
 
@@ -126,6 +146,8 @@ pub fn pull_request(files: Vec<FileDiff>) -> PullRequest {
         notice: None,
         staged: None,
         partly_staged: HashSet::new(),
+        split_hunks: HashMap::new(),
+        index_stamp: None,
         conflicted: HashSet::new(),
     }
 }
@@ -157,7 +179,7 @@ pub fn summary(number: u64) -> PrSummary {
 pub fn group(name: &str, files: &[&str]) -> Group {
     Group {
         name: name.to_string(),
-        files: files.iter().map(|file| (*file).to_string()).collect(),
+        files: strings(files),
     }
 }
 

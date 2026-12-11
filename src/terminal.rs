@@ -33,9 +33,8 @@ pub fn stop_ctrl_c_while_git_runs() -> Result<(), String> {
         .map_err(|error| format!("Ctrl-C at a git prompt also closes prv: {error}"))
 }
 
-/// Makes closing the terminal (SIGHUP) and SIGTERM ask prv to quit, so it still stops the
-/// programs it started, which run in their own process group. While git runs in the
-/// foreground, prv quits once git returns.
+/// Makes SIGHUP (a closed terminal) and SIGTERM ask prv to quit, so it stops the programs it
+/// started in their own process group; with git in the foreground, once git returns.
 pub fn quit_on_hangup() -> Result<(), String> {
     for signal in [SIGHUP, SIGTERM] {
         signal_hook::flag::register(signal, &QUIT_REQUESTED).map_err(|error| {
@@ -50,9 +49,8 @@ pub fn quit_requested() -> bool {
     QUIT_REQUESTED.load(Ordering::SeqCst)
 }
 
-/// Stops the programs prv started and ends prv once the terminal it draws on is gone, like a
-/// closed window. Waiting for keys on a closed terminal never ends, so the main loop cannot
-/// notice it.
+/// Stops the programs prv started and ends prv once its terminal is gone, like a closed window:
+/// the main loop waits for keys forever on a closed terminal.
 pub fn quit_when_the_terminal_closes(runner: Arc<SystemRunner>) {
     thread::spawn(move || {
         while std::io::stdout().is_terminal() {
@@ -63,9 +61,8 @@ pub fn quit_when_the_terminal_closes(runner: Arc<SystemRunner>) {
     });
 }
 
-/// On a crash of the main thread, stops the programs prv started, releases the mouse (ratatui's
-/// hook does not) and lets ratatui restore the terminal. Background threads catch their own
-/// crashes and report them as errors, so the app keeps running and its terminal must stay.
+/// On a main thread crash, stops the programs prv started, releases the mouse (ratatui does not)
+/// and restores the terminal. Background threads report their own crashes as errors.
 pub fn restore_terminal_on_main_panic(runner: Arc<SystemRunner>) {
     let restore_terminal = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {

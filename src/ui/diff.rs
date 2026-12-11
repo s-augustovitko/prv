@@ -6,7 +6,7 @@ use ratatui::widgets::Paragraph;
 
 use crate::diff::{FileContent, FileDiff, Hunk, expand_tabs};
 use crate::layout::text_width;
-use crate::review::{DiffLine, ReviewState, Row};
+use crate::review::{DiffLine, ReviewState, Row, Stage};
 use crate::verdict::Verdict;
 
 use super::file_list::group_name;
@@ -80,6 +80,9 @@ fn number_width(state: &ReviewState, layout: &[DiffLine]) -> usize {
         .iter()
         .filter_map(|line| match *line {
             DiffLine::Header(file, hunk) => Some(state.hunks(file)[hunk].last_line_number()),
+            DiffLine::StageHeader(file, side, hunk) => {
+                Some(state.stage_hunks(file, side)[hunk].last_line_number())
+            }
             _ => None,
         })
         .max()
@@ -97,18 +100,40 @@ fn diff_line(
         DiffLine::Separator(file) => file_separator(&state.pr().files[file].path, width),
         DiffLine::HiddenNote(count) => hidden_hunks_note(count),
         DiffLine::Description(file) => Line::from(description(&state.pr().files[file])).dark_gray(),
-        DiffLine::Header(file, hunk) => {
-            let header = scrolled(&state.hunks(file)[hunk].header, state.diff_hscroll);
-            Line::from(highlighted(
-                &header,
-                &state.search,
-                Style::new().fg(Color::Cyan),
-            ))
-        }
+        DiffLine::Header(file, hunk) => hunk_header(state, &state.hunks(file)[hunk]),
         DiffLine::Body(file, hunk, index) => {
             body_line(state, &state.hunks(file)[hunk], index, number_width)
         }
         DiffLine::Marker(file, hunk) => marker(state.verdict(file, hunk)),
+        DiffLine::StageTitle(side) => stage_title(side),
+        DiffLine::StageHeader(file, side, hunk) => {
+            hunk_header(state, &state.stage_hunks(file, side)[hunk])
+        }
+        DiffLine::StageBody(file, side, hunk, index) => body_line(
+            state,
+            &state.stage_hunks(file, side)[hunk],
+            index,
+            number_width,
+        ),
+    }
+}
+
+/// A hunk's header, scrolled sideways with the code.
+fn hunk_header(state: &ReviewState, hunk: &Hunk) -> Line<'static> {
+    let header = scrolled(&hunk.header, state.diff_hscroll);
+    Line::from(highlighted(
+        &header,
+        &state.search,
+        Style::new().fg(Color::Cyan),
+    ))
+}
+
+/// Starts a partly staged file's staged section in green, or its unstaged one in the base color,
+/// like the file list.
+fn stage_title(side: Stage) -> Line<'static> {
+    match side {
+        Stage::Staged => Line::from("Staged changes").green(),
+        Stage::Unstaged => Line::from("Unstaged changes"),
     }
 }
 
