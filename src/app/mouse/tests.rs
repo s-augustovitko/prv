@@ -20,8 +20,8 @@ fn click(app: &mut App, column: u16, row: u16) -> Vec<Effect> {
 /// Clicks the `src/a.rs` row twice, `gap` apart.
 fn click_a_rs_twice(app: &mut App, gap: Duration) -> Vec<Effect> {
     let start = Instant::now();
-    app.handle_click(5, 4, start);
-    app.handle_click(5, 4, start + gap)
+    app.handle_click(5, 5, start);
+    app.handle_click(5, 5, start + gap)
 }
 
 #[test]
@@ -172,13 +172,13 @@ fn wheel_moves_the_list_or_scrolls_the_diff_under_the_mouse() {
     let mut app = app(&dir);
     open(&mut app);
     clickable(&mut app);
-    review_mut(&mut app).selected = 1;
+    review_mut(&mut app).selected = 2;
     app.handle_wheel(5, 5, 1);
-    assert_eq!(review(&app).selected, 2);
+    assert_eq!(review(&app).selected, 3);
     app.handle_wheel(30, 5, 1);
     assert_eq!(review(&app).diff_scroll, review(&app).diff_line_count() - 1);
     app.handle_wheel(70, 20, 1);
-    assert_eq!(review(&app).selected, 2, "outside both panels");
+    assert_eq!(review(&app).selected, 3, "outside both panels");
     assert_eq!(app.focus, Focus::Files, "the wheel never moves focus");
 }
 
@@ -232,9 +232,9 @@ fn a_reload_between_two_clicks_does_not_toggle() {
     app.handle_message(loaded(&app, Ok(local_changes(&[]))));
     clickable(&mut app);
     let start = Instant::now();
-    app.handle_click(5, 4, start);
+    app.handle_click(5, 5, start);
     app.handle_message(loaded(&app, Ok(local_changes(&[]))));
-    let effects = app.handle_click(5, 4, start + Duration::from_millis(100));
+    let effects = app.handle_click(5, 5, start + Duration::from_millis(100));
     assert_eq!(effects, Vec::new());
 }
 
@@ -245,7 +245,7 @@ fn double_clicking_a_pr_file_marks_it_reviewed() {
     open(&mut app);
     clickable(&mut app);
     assert_eq!(click_a_rs_twice(&mut app, Duration::ZERO), Vec::new());
-    assert_eq!(review(&app).selected, 1);
+    assert_eq!(review(&app).selected, 2);
     assert!(review(&app).is_reviewed(0, MarkKind::Real));
 }
 
@@ -257,7 +257,7 @@ fn a_third_click_does_not_toggle_the_file_back() {
     clickable(&mut app);
     let start = Instant::now();
     for gap in [0, 100, 200] {
-        app.handle_click(5, 4, start + Duration::from_millis(gap));
+        app.handle_click(5, 5, start + Duration::from_millis(gap));
     }
     assert!(review(&app).is_reviewed(0, MarkKind::Real));
 }
@@ -269,7 +269,7 @@ fn clicks_further_apart_than_400_ms_only_select() {
     open(&mut app);
     clickable(&mut app);
     click_a_rs_twice(&mut app, Duration::from_millis(401));
-    assert_eq!(review(&app).selected, 1);
+    assert_eq!(review(&app).selected, 2);
     assert!(!review(&app).is_reviewed(0, MarkKind::Real));
 }
 
@@ -280,9 +280,9 @@ fn quick_clicks_on_two_rows_only_select() {
     open(&mut app);
     clickable(&mut app);
     let start = Instant::now();
+    app.handle_click(5, 6, start);
     app.handle_click(5, 5, start);
-    app.handle_click(5, 4, start);
-    assert_eq!(review(&app).selected, 1);
+    assert_eq!(review(&app).selected, 2);
     assert!(!review(&app).is_reviewed(0, MarkKind::Real));
     assert!(!review(&app).is_reviewed(1, MarkKind::Real));
 }
@@ -293,13 +293,26 @@ fn double_clicking_a_folder_folds_it_and_unfolds_it() {
     let mut app = app(&dir);
     open(&mut app);
     clickable(&mut app);
+    review_mut(&mut app).selected = 1;
     let rows = review(&app).rows().len();
     let start = Instant::now();
-    app.handle_click(5, 3, start);
+    app.handle_click(5, 4, start);
     assert_eq!(review(&app).rows().len(), rows - 2, "the src folder folds");
-    app.handle_click(5, 3, start);
+    app.handle_click(5, 4, start);
     assert_eq!(review(&app).rows().len(), rows);
     assert!(!review(&app).is_reviewed(0, MarkKind::Real));
+}
+
+#[test]
+fn clicking_the_selected_root_folds_every_file() {
+    let dir = TempDir::new();
+    let mut app = app(&dir);
+    open(&mut app);
+    clickable(&mut app);
+    click(&mut app, 5, 3);
+    assert_eq!(review(&app).rows().len(), 1);
+    click(&mut app, 5, 3);
+    assert_eq!(review(&app).rows().len(), 5);
 }
 
 #[test]
@@ -322,7 +335,7 @@ fn a_list_change_between_two_clicks_does_not_toggle_the_neighbor() {
     clickable(&mut app);
     let start = Instant::now();
     app.handle_click(5, 4, start);
-    // Clef calls both hunks of src/a.rs no-ops, so it leaves the tab and src/b.rs moves up.
+    // The check calls both hunks of src/a.rs no-ops, so it leaves the tab and src/b.rs moves up.
     for job in jobs.iter().filter(|job| job.path == "src/a.rs") {
         check(&mut app, job, Ok(1.0));
     }

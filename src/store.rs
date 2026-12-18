@@ -6,7 +6,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::clef::question_hash;
 use crate::diff::Hunk;
 use crate::grouping::Group;
 use crate::hashing::sha256_hex;
@@ -24,7 +23,7 @@ pub struct SavedGroups {
 }
 
 pub type Marks = HashMap<String, FileMarks>;
-/// A Clef answer and when it was last used, so unused answers can be pruned.
+/// A no-op check answer and when it was last used, so unused answers can be pruned.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 pub struct CachedCheck {
     pub probability: f64,
@@ -32,7 +31,7 @@ pub struct CachedCheck {
     pub last_used: u64,
 }
 
-pub type ClefCache = HashMap<String, CachedCheck>;
+pub type CheckCache = HashMap<String, CachedCheck>;
 
 /// Cached answers, marks and groups not used for this long are deleted at startup.
 const MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
@@ -58,11 +57,19 @@ pub fn data_dir(get: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
         .map(|home| PathBuf::from(home).join(".local/share/prv"))
 }
 
-pub fn cache_key(host: &str, model: &str, path: &str, hunk: &Hunk) -> String {
+/// Who answers the no-op checks and what they are asked: each gets its own cached answers.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Checker {
+    pub host: String,
+    pub model: String,
+    pub question_hash: String,
+}
+
+pub fn cache_key(checker: &Checker, path: &str, hunk: &Hunk) -> String {
     sha256_hex(&[
-        host,
-        model,
-        &question_hash(),
+        &checker.host,
+        &checker.model,
+        &checker.question_hash,
         path,
         &hunk.content_without_line_numbers(),
     ])
@@ -97,12 +104,12 @@ impl Store {
         save_json(&self.pr_path("groups", pr_key), saved)
     }
 
-    pub fn load_cache(&self) -> ClefCache {
+    pub fn load_cache(&self) -> CheckCache {
         load_json(&self.cache_path())
     }
 
     /// Writes `cache` over the answers on disk, so answers another prv window saved are kept.
-    pub fn save_cache(&self, cache: &ClefCache) -> Result<(), String> {
+    pub fn save_cache(&self, cache: &CheckCache) -> Result<(), String> {
         let mut merged = self.load_cache();
         merged.extend(cache.iter().map(|(key, check)| (key.clone(), *check)));
         save_json(&self.cache_path(), &merged)

@@ -190,6 +190,9 @@ fn folders_collapsed_outside_groups_stay_collapsed_after_grouping() {
     let dir = TempDir::new();
     let mut app = app(&dir);
     open(&mut app);
+    press(&mut app, KeyCode::Down);
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Up);
     press(&mut app, KeyCode::Enter);
     press(&mut app, KeyCode::Char('g'));
     app.handle_message(grouped(&app, Ok(groups_reply())));
@@ -198,10 +201,10 @@ fn folders_collapsed_outside_groups_stay_collapsed_after_grouping() {
         group: None,
         path: "src".to_string(),
     };
-    assert_eq!(review(&app).collapsed.len(), 2);
+    assert_eq!(review(&app).collapsed.len(), 3, "root, src and a group");
     press(&mut app, KeyCode::Char('g'));
     press(&mut app, KeyCode::Char('g'));
-    assert_eq!(review(&app).collapsed, HashSet::from([src]));
+    assert_eq!(review(&app).collapsed, HashSet::from([Row::Root, src]));
 }
 
 #[test]

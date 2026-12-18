@@ -4,19 +4,16 @@ use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
+use crate::app::Focus;
 use crate::layout::text_width;
 use crate::review::{MarkKind, ReviewProgress, ReviewState, Row, Tab, TreeRow};
 use crate::verdict::Verdict;
 
-use super::{full_width, highlight_if, panel};
+use super::{ReviewView, full_width, highlight_if, panel};
 
-pub(super) fn draw_file_list(
-    frame: &mut Frame,
-    area: Rect,
-    state: &ReviewState,
-    rows: &[TreeRow],
-    focused: bool,
-) {
+pub(super) fn draw_file_list(frame: &mut Frame, area: Rect, view: ReviewView, rows: &[TreeRow]) {
+    let state = view.state;
+    let focused = view.focus == Focus::Files;
     let title = if state.groups.is_some() && state.tab != Tab::NoOps {
         " Groups "
     } else {
@@ -68,7 +65,7 @@ fn row_line(state: &ReviewState, tree_row: &TreeRow, width: usize) -> Line<'stat
     match &tree_row.row {
         Row::GroupHeading(_) => Line::from(folder_text(state, tree_row, width))
             .style(Style::new().fg(Color::White).bg(Color::Blue).bold()),
-        Row::Folder { .. } => {
+        Row::Root | Row::Folder { .. } => {
             let room = width.saturating_sub(indent.len());
             Line::from(format!("{indent}{}", folder_text(state, tree_row, room)))
                 .style(progress_style(progress))

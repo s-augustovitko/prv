@@ -1,21 +1,32 @@
 # Copy to ~/.config/prv/config.yaml. An environment variable with the name in brackets wins over
 # this file. A file holding an API key must be private: chmod 600 ~/.config/prv/config.yaml
+# Every setting is optional and shown with its default; only url and model become required when
+# their provider is openai.
 
-ollama:
-  default: local                          # local | cloud [OLLAMA_DEFAULT]
-  local_host: http://localhost:11434      # [OLLAMA_LOCAL_HOST]
-  cloud_host: https://ollama.com          # [OLLAMA_CLOUD_HOST]
-  api_key:                                # cloud only, sent as Authorization: Bearer [OLLAMA_API_KEY]
-  model: clef                             # [OLLAMA_MODEL]
+decision:                                 # the decision model on Ollama, for check.provider: decision
+  default: local                          # local | cloud [DECISION_DEFAULT]
+  local_host: http://localhost:11434      # [DECISION_LOCAL_HOST]
+  cloud_host: https://ollama.com          # [DECISION_CLOUD_HOST]
+  api_key:                                # cloud only, sent as Authorization: Bearer [DECISION_API_KEY]
+  model: clef                             # [DECISION_MODEL]
 
 thresholds:
   noop: 95                                # % sure a hunk is a no-op: moved to the No-ops tab [NOOP_THRESHOLD]
   warning: 90                             # % sure: stays in its tab, marked as probably a no-op [WARNING_THRESHOLD]
 
+check:                                    # what checks whether hunks are no-ops
+  provider: decision                      # decision (the decision model above) | openai (any OpenAI-compatible API) | claude [CHECK_PROVIDER]
+  url:                                    # required for openai, like https://api.openai.com/v1 [CHECK_URL]
+  model:                                  # required for openai, like gpt-4o-mini [CHECK_MODEL]
+  api_key:                                # openai only, empty for a local server [CHECK_API_KEY]
+  workers: 4                              # check requests sent at once [CHECK_WORKERS]
+  batch_size: 10                          # hunks of one file per request for openai and claude; decision asks one at a time [CHECK_BATCH_SIZE]
+  timeout_seconds: 180                    # how long one check request may take, at most 86400 [CHECK_TIMEOUT_SECONDS]
+
 grouping:
   provider: claude                        # claude | openai (any OpenAI-compatible API) [GROUPING_PROVIDER]
-  url:                                    # openai only, like https://api.openai.com/v1 [GROUPING_URL]
-  model:                                  # openai only, like gpt-4o-mini [GROUPING_MODEL]
+  url:                                    # required for openai, like https://api.openai.com/v1 [GROUPING_URL]
+  model:                                  # required for openai, like gpt-4o-mini [GROUPING_MODEL]
   api_key:                                # openai only, empty for a local server [GROUPING_API_KEY]
   max_files: 300                          # files sent to the grouping AI; the rest are Ungrouped [GROUPING_MAX_FILES]
   max_chars: 200000                       # characters of changes sent to the grouping AI [GROUPING_MAX_CHARS]
@@ -25,10 +36,6 @@ max_untracked:                            # prv . only
   listed: 1000                            # untracked files listed at most [MAX_UNTRACKED_LISTED]
   files: 300                              # untracked files read at most [MAX_UNTRACKED_FILES]
   total_bytes: 10485760                   # bytes of untracked files read at most [MAX_UNTRACKED_TOTAL_BYTES]
-
-clef:
-  workers: 4                              # hunks checked by Ollama at once [CLEF_WORKERS]
-  timeout_seconds: 180                    # how long Ollama may take to check one hunk, at most 86400 [CLEF_TIMEOUT_SECONDS]
 
 test_folders:                             # in a variable, a comma-separated list
   functional: []                          # empty: integration-test, or a top-level folder like tests [FUNCTIONAL_TEST_FOLDERS]

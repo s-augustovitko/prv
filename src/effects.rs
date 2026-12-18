@@ -2,8 +2,9 @@ use std::sync::Arc;
 use std::sync::mpsc::Sender;
 
 use crate::app::{App, Effect};
-use crate::clef::ClefClient;
+use crate::check::{CheckProvider, noop_probabilities_from_api, noop_probabilities_from_claude};
 use crate::config::Config;
+use crate::decision::DecisionClient;
 use crate::github::actions::{approve, open_in_browser};
 use crate::github::source::PrArg;
 use crate::github::{fetch_pull_request, list_my_prs};
@@ -12,17 +13,18 @@ use crate::local::actions::run_git_action;
 use crate::local::fetch_local_changes;
 use crate::local::watch::{Change, watch_files};
 use crate::runner::CommandRunner;
-use crate::worker::{CheckFn, TASK_CRASHED, WorkerMessage, spawn_clef_checks, spawn_task};
+use crate::worker::{CheckFn, CheckWorkers, HunkJob, TASK_CRASHED, WorkerMessage, spawn_task};
+
+pub struct EffectContext {
+    pub config: Config,
+    pub runner: Arc<dyn CommandRunner>,
+    pub tx: Sender<WorkerMessage>,
+}
 
 /// Returns false when the effect asks to quit.
-pub fn execute(
-    effect: Effect,
-    app: &App,
-    config: &Config,
-    runner: &Arc<dyn CommandRunner>,
-    tx: &Sender<WorkerMessage>,
-) -> bool {
-    let runner = Arc::clone(runner);
+pub fn execute(effect: Effect, app: &App, context: &EffectContext) -> bool {
+    let runner = Arc::clone(&context.runner);
+    let tx = &context.tx;
     match effect {
         Effect::Quit => return false,
         Effect::ListPrs => {
@@ -33,7 +35,7 @@ pub fn execute(
             );
         }
         Effect::OpenPr { arg, request } => {
-            let limits = config.untracked_limits;
+            let limits = context.config.untracked_limits;
             spawn_task(
                 tx.clone(),
                 move || WorkerMessage::PrLoaded {
@@ -50,17 +52,7 @@ pub fn execute(
                 },
             );
         }
-        Effect::CheckHunks { jobs } => {
-            let client = ClefClient::new(
-                &config.host,
-                &config.api_key,
-                &config.model,
-                config.clef_timeout,
-            );
-            let check: CheckFn = Arc::new(move |path, hunk| client.noop_probability(path, hunk));
-            let slots = app.check_slots();
-            spawn_clef_checks(&check, jobs, &app.generation, slots, tx);
-        }
+        Effect::CheckHunks { jobs } => check_hunks(app, context, jobs),
         Effect::Group {
             request,
             pr_key,
@@ -70,7 +62,10 @@ pub fn execute(
                 tx.clone(),
                 {
                     let pr_key = pr_key.clone();
-                    let (grouping, limits) = (config.grouping.clone(), config.prompt_limits);
+                    let (grouping, limits) = (
+                        context.config.grouping.clone(),
+                        context.config.prompt_limits,
+                    );
                     move || WorkerMessage::Grouped {
                         request,
                         pr_key,
@@ -119,6 +114,44 @@ pub fn execute(
         }
     }
     true
+}
+
+fn check_hunks(app: &App, context: &EffectContext, jobs: Vec<HunkJob>) {
+    let check = check_fn(context);
+    let slots = app.check_slots();
+    let batch_size = context
+        .config
+        .check
+        .batch_size(context.config.check_batch_size);
+    CheckWorkers::new(&app.generation, slots, &context.tx).spawn(&check, jobs, batch_size);
+}
+
+/// Asks the configured check provider how likely each hunk of a batch is a no-op.
+fn check_fn(context: &EffectContext) -> CheckFn {
+    let config = &context.config;
+    match &config.check {
+        CheckProvider::Decision => {
+            let client = DecisionClient::new(
+                &config.host,
+                &config.api_key,
+                &config.model,
+                config.check_timeout,
+            );
+            Arc::new(move |jobs| {
+                jobs.iter()
+                    .map(|job| client.noop_probability(&job.path, &job.hunk_text))
+                    .collect()
+            })
+        }
+        CheckProvider::OpenAi(api) => {
+            let api = api.clone();
+            Arc::new(move |jobs| noop_probabilities_from_api(&api, jobs))
+        }
+        CheckProvider::Claude { timeout } => {
+            let (runner, timeout) = (Arc::clone(&context.runner), *timeout);
+            Arc::new(move |jobs| noop_probabilities_from_claude(runner.as_ref(), jobs, timeout))
+        }
+    }
 }
 
 #[cfg(test)]

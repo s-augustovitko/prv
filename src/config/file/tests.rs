@@ -50,9 +50,9 @@ fn every_setting_has_one_name_in_the_file() {
 #[test]
 fn numbers_keep_their_spelling() {
     let dir = TempDir::new();
-    let vars = read(&dir, "thresholds:\n  noop: 90.50\nclef:\n  workers: 007\n").unwrap();
+    let vars = read(&dir, "thresholds:\n  noop: 90.50\ncheck:\n  workers: 007\n").unwrap();
     assert_eq!(vars["NOOP_THRESHOLD"], "90.50");
-    assert_eq!(vars["CLEF_WORKERS"], "007");
+    assert_eq!(vars["CHECK_WORKERS"], "007");
 }
 
 #[test]
@@ -68,11 +68,11 @@ fn lists_become_comma_separated_names() {
 #[test]
 fn empty_values_and_lists_count_as_unset() {
     let dir = TempDir::new();
-    let yaml = "ollama:\n  model:\n  api_key: ''\ntest_folders:\n  unit: []\ngrouping:\n";
+    let yaml = "decision:\n  model:\n  api_key: ''\ntest_folders:\n  unit: []\ngrouping:\n";
     let vars = read(&dir, yaml).unwrap();
-    assert_eq!(vars.get("OLLAMA_MODEL"), None);
+    assert_eq!(vars.get("DECISION_MODEL"), None);
     assert_eq!(vars.get("GROUPING_PROVIDER"), None);
-    assert_eq!(vars["OLLAMA_API_KEY"], "");
+    assert_eq!(vars["DECISION_API_KEY"], "");
     assert_eq!(vars["UNIT_TEST_FOLDERS"], "");
 }
 
@@ -88,22 +88,22 @@ fn an_empty_or_missing_file_has_no_settings() {
 fn unknown_or_repeated_settings_and_bad_yaml_are_errors_with_the_line() {
     let cases = [
         (
-            "ollama:\n  modle: x\n",
+            "decision:\n  modle: x\n",
             "unknown field `modle`",
             "line 2, column 3",
         ),
         (
-            "olama:\n  model: x\n",
-            "unknown field `olama`",
+            "decison:\n  model: x\n",
+            "unknown field `decison`",
             "line 1, column 1",
         ),
         (
-            "ollama:\n  model: a\n  model: b\n",
+            "decision:\n  model: a\n  model: b\n",
             "duplicate mapping key",
             "line 3, column 3",
         ),
-        ("ollama:\n  model: [a\n", "", "line 2, column 10"),
-        ("ollama: x\n", "", "line 1, column 9"),
+        ("decision:\n  model: [a\n", "", "line 2, column 10"),
+        ("decision: x\n", "", "line 1, column 11"),
         ("test_folders:\n  unit: x\n", "", "line 2, column 9"),
     ];
     for (yaml, reason, location) in cases {
@@ -133,9 +133,10 @@ fn a_folder_instead_of_a_file_is_an_error() {
 #[test]
 fn an_api_key_in_a_file_others_can_open_is_an_error_that_says_how_to_fix_it() {
     for (yaml, mode) in [
-        ("ollama:\n  api_key: secret\n", 0o644),
+        ("decision:\n  api_key: secret\n", 0o644),
         ("grouping:\n  api_key: secret\n", 0o640),
-        ("ollama:\n  api_key: secret\n", 0o602),
+        ("check:\n  api_key: secret\n", 0o604),
+        ("decision:\n  api_key: secret\n", 0o602),
     ] {
         let dir = TempDir::new();
         let path = config_file(&dir, yaml);
@@ -156,15 +157,33 @@ fn an_api_key_in_a_file_others_can_open_is_an_error_that_says_how_to_fix_it() {
 #[test]
 fn a_private_file_or_a_file_without_api_keys_may_be_open_to_others() {
     let dir = TempDir::new();
-    let path = config_file(&dir, "ollama:\n  api_key: secret\n");
-    assert_eq!(read_config_file(&path).unwrap()["OLLAMA_API_KEY"], "secret");
+    let path = config_file(&dir, "decision:\n  api_key: secret\n");
+    assert_eq!(
+        read_config_file(&path).unwrap()["DECISION_API_KEY"],
+        "secret"
+    );
     set_mode(&path, 0o400);
     assert!(read_config_file(&path).is_ok());
-    for yaml in ["ollama:\n  model: m\n", "ollama:\n  api_key: '  '\n"] {
+    for yaml in ["decision:\n  model: m\n", "decision:\n  api_key: '  '\n"] {
         let dir = TempDir::new();
         let path = config_file(&dir, yaml);
         set_mode(&path, 0o644);
         assert!(read_config_file(&path).is_ok(), "{yaml:?}");
+    }
+}
+
+#[test]
+fn the_old_clef_and_ollama_sections_are_unknown_settings() {
+    for (yaml, section) in [
+        ("clef:\n  workers: 2\n", "clef"),
+        ("ollama:\n  model: clef\n", "ollama"),
+    ] {
+        let dir = TempDir::new();
+        let error = read(&dir, yaml).unwrap_err();
+        assert!(
+            error.contains(&format!("unknown field `{section}`")),
+            "{error}"
+        );
     }
 }
 
@@ -199,9 +218,16 @@ fn the_example_file_shows_every_setting_and_reads_cleanly() {
 }
 
 #[test]
+fn an_empty_config_needs_nothing_to_start() {
+    let dir = TempDir::new();
+    let vars = read(&dir, "").unwrap();
+    assert!(Config::from_vars(|key| vars.get(key).cloned()).is_ok());
+}
+
+#[test]
 fn errors_do_not_show_the_file_so_api_keys_stay_hidden() {
     let dir = TempDir::new();
-    let yaml = "ollama:\n  api_key: s3cret\n  api_key: s3cret\n";
+    let yaml = "decision:\n  api_key: s3cret\n  api_key: s3cret\n";
     let error = read(&dir, yaml).unwrap_err();
     assert!(error.contains("duplicate mapping key: api_key"), "{error}");
     assert!(!error.contains("s3cret"), "{error}");

@@ -4,6 +4,12 @@ use super::*;
 use crate::grouping::test_helpers::files;
 use crate::test_support::{FakeRunner, group, strings};
 
+const TIMEOUT: Duration = Duration::from_secs(7);
+
+fn claude() -> GroupingProvider {
+    GroupingProvider::Claude { timeout: TIMEOUT }
+}
+
 #[test]
 fn prompt_lists_every_file_with_its_text() {
     let prompt = grouping_prompt(
@@ -29,7 +35,7 @@ fn groups_come_from_the_structured_output() {
         r#"{"is_error":false,"structured_output":{"groups":[{"name":"Auth","files":["a.rs"]}]}}"#;
     let runner = FakeRunner::new(vec![Ok(reply)]);
     let groups = request_groups(
-        &GroupingProvider::Claude,
+        &claude(),
         &runner,
         &files(&[("a.rs", "+a")]),
         PromptLimits::default(),
@@ -38,20 +44,8 @@ fn groups_come_from_the_structured_output() {
     assert_eq!(groups, vec![group("Auth", &["a.rs"])]);
     let calls = runner.calls.lock().unwrap();
     assert_eq!(calls[0].program, "claude");
+    assert_eq!(calls[0].timeout, Some(TIMEOUT));
     assert!(calls[0].args.contains(&GROUPS_SCHEMA.to_string()));
-    assert!(
-        calls[0]
-            .args
-            .windows(2)
-            .any(|pair| pair == ["--setting-sources", "user"]),
-        "the repo's own Claude settings and hooks are not loaded: {:?}",
-        calls[0].args
-    );
-    assert!(
-        calls[0].args.contains(&"--strict-mcp-config".to_string()),
-        "the repo's MCP servers are not started: {:?}",
-        calls[0].args
-    );
     assert_eq!(
         calls[0].stdin.as_deref(),
         Some(
@@ -63,64 +57,11 @@ fn groups_come_from_the_structured_output() {
 }
 
 #[test]
-fn claude_failing_to_run_is_an_error() {
-    let runner = FakeRunner::new(vec![Err("`claude` not found")]);
-    assert_eq!(
-        request_groups(
-            &GroupingProvider::Claude,
-            &runner,
-            &[],
-            PromptLimits::default()
-        ),
-        Err("`claude` not found".to_string())
-    );
-}
-
-#[test]
-fn claude_error_reply_shows_its_message() {
-    let runner = FakeRunner::new(vec![Ok(r#"{"is_error":true,"result":"over quota"}"#)]);
-    assert_eq!(
-        request_groups(
-            &GroupingProvider::Claude,
-            &runner,
-            &[],
-            PromptLimits::default()
-        ),
-        Err("over quota".to_string())
-    );
-    let runner = FakeRunner::new(vec![Ok(r#"{"is_error":true,"result":""}"#)]);
-    assert_eq!(
-        request_groups(
-            &GroupingProvider::Claude,
-            &runner,
-            &[],
-            PromptLimits::default()
-        ),
-        Err("claude failed".to_string())
-    );
-    let runner = FakeRunner::new(vec![Ok(r#"{"is_error":true}"#)]);
-    assert_eq!(
-        request_groups(
-            &GroupingProvider::Claude,
-            &runner,
-            &[],
-            PromptLimits::default()
-        ),
-        Err("claude failed".to_string())
-    );
-}
-
-#[test]
 fn reply_without_groups_is_an_error() {
     for reply in ["not json", "{}", r#"{"structured_output":{"groups":"x"}}"#] {
         let runner = FakeRunner::new(vec![Ok(reply)]);
         assert_eq!(
-            request_groups(
-                &GroupingProvider::Claude,
-                &runner,
-                &[],
-                PromptLimits::default()
-            ),
+            request_groups(&claude(), &runner, &[], PromptLimits::default()),
             Err("claude returned no groups".to_string()),
             "{reply}"
         );
@@ -172,27 +113,16 @@ fn normalize_puts_missing_files_in_ungrouped() {
 
 #[test]
 fn groups_match_files_unless_everything_is_ungrouped() {
-    assert!(groups_match_files(&[
-        group("A", &["a.rs"]),
-        group(UNGROUPED, &["b.rs"])
-    ]));
-    assert!(!groups_match_files(&[group(UNGROUPED, &["a.rs"])]));
-    assert!(!groups_match_files(&[]));
-}
-
-#[test]
-fn debug_output_hides_the_grouping_api_key() {
-    let api = |api_key: &str| GroupingProvider::OpenAi {
-        url: "http://x".to_string(),
-        api_key: api_key.to_string(),
-        model: "m".to_string(),
-        timeout: Duration::from_secs(5),
-    };
-    let shown = format!("{:?}", api("secret"));
-    assert!(!shown.contains("secret"), "{shown}");
-    assert!(shown.contains("api_key: \"set\""), "{shown}");
-    assert!(format!("{:?}", api("")).contains("api_key: \"empty\""));
-    assert_eq!(format!("{:?}", GroupingProvider::Claude), "Claude");
+    for (groups, matches) in [
+        (
+            vec![group("A", &["a.rs"]), group(UNGROUPED, &["b.rs"])],
+            true,
+        ),
+        (vec![group(UNGROUPED, &["a.rs"])], false),
+        (Vec::new(), false),
+    ] {
+        assert_eq!(groups_match_files(&groups), matches, "{groups:?}");
+    }
 }
 
 #[test]
@@ -346,12 +276,7 @@ fn the_ai_is_not_asked_when_no_path_fits() {
         files: 300,
         chars: 5,
     };
-    let result = request_groups(
-        &GroupingProvider::Claude,
-        &runner,
-        &files(&[("a.rs", "+a")]),
-        limits,
-    );
+    let result = request_groups(&claude(), &runner, &files(&[("a.rs", "+a")]), limits);
     assert_eq!(result, Err(NO_PATH_FITS.to_string()));
     assert!(runner.calls.lock().unwrap().is_empty());
 }

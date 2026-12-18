@@ -1,69 +1,93 @@
 # prv
 
-A terminal app for reviewing GitHub PRs, or the uncommitted changes in your own repository. It sorts the changes into tabs: real changes, unit tests, functional tests, blackbox tests, and no-op changes (formatting, comments, renames). It shows the files as a folder tree and remembers which files you've reviewed.
+A terminal app for reviewing GitHub PRs, or the uncommitted changes of your own repository. It sorts changes into tabs (real changes, unit tests, functional tests, blackbox tests, no-ops like formatting, comments and renames), shows files as a folder tree, and remembers what you reviewed.
 
-No-op detection uses Ollama's [Clef](https://ollama.com/library/clef) decision model, running either locally or on Ollama Cloud.
+No-ops are found by a decision model, Ollama's [Clef](https://ollama.com/library/clef) by default (local or Ollama Cloud), or by any chat model through an OpenAI-compatible API or the `claude` CLI.
+
+> **Tip:** a decision model like Clef is the better fit for no-op checks: it is built to answer a yes/no question with a probability, and the PR's text is harder to use to steer it than a chat model.
 
 ## Requirements
 
-- Rust (edition 2024): run `mise install` to get the pinned toolchain from `mise.toml`, or use any Rust 1.89+
-- Optional: [`gh`](https://cli.github.com/), logged in (`gh auth login`). It is needed for PRs and approving them; `prv .` works without it
-- Ollama with Clef: run `ollama pull clef` for local use, or have an Ollama Cloud API key
-- Optional, for AI grouping: the [`claude`](https://claude.com/claude-code) CLI, logged in, or any AI provider with an OpenAI-compatible API (see `grouping.provider` below)
+- Rust (edition 2024): `mise install` gets the pinned toolchain from `mise.toml`, or use Rust 1.89+
+- For the default checks: Ollama with Clef (`ollama pull clef`), or an Ollama Cloud API key
+- Optional: [`gh`](https://cli.github.com/), logged in (`gh auth login`), for PRs and approving them; `prv .` works without it
+- Optional, for AI grouping: the [`claude`](https://claude.com/claude-code) CLI, logged in, or an OpenAI-compatible API
 
 ## Install
 
 ```sh
 git clone <this-repo> && cd prv
 cargo build --release
-install -m 755 target/release/prv ~/.local/bin/prv
+install -m 755 target/release/prv ~/.local/bin/prv   # ~/.local/bin must be on your PATH
 ```
-
-Make sure `~/.local/bin` is on your `PATH`.
 
 ## Configure
 
 ```sh
 mkdir -p ~/.config/prv
-cp .example.yaml ~/.config/prv/config.yaml
+cp .example.yaml ~/.config/prv/config.yaml   # every setting, with its default
 chmod 600 ~/.config/prv/config.yaml
 ```
 
-Edit `~/.config/prv/config.yaml`. Each setting below is its key in the file, then the environment variable that sets it too:
+Nothing is required: with no file, checks use Clef on a local Ollama and grouping uses the `claude` CLI. What you pick can make settings required:
 
-- `ollama.default` (`OLLAMA_DEFAULT`): `local` or `cloud`, which Ollama prv uses
-- `ollama.local_host` (`OLLAMA_LOCAL_HOST`): the address of the local Ollama, `http://localhost:11434` by default
-- `ollama.cloud_host` (`OLLAMA_CLOUD_HOST`): the address of Ollama Cloud, `https://ollama.com` by default
-- `ollama.api_key` (`OLLAMA_API_KEY`): your Ollama Cloud key, only needed (and only sent) with `ollama.default: cloud`
-- `ollama.model` (`OLLAMA_MODEL`): the Ollama model that checks the hunks, `clef` by default
-- `thresholds.noop` (`NOOP_THRESHOLD`): how sure (in %, above 0 and up to 100) Clef must be that a hunk is a no-op to move it to the No-ops tab, 95 by default
-- `thresholds.warning` (`WARNING_THRESHOLD`): from how sure (in %) a hunk is marked as probably a no-op, staying in its tab; 90 by default (or `thresholds.noop` if that is lower), and at most `thresholds.noop`
-- `grouping.provider` (`GROUPING_PROVIDER`): what groups files with `g`: `claude` (the default, the `claude` CLI) or `openai`, any server with the OpenAI chat completions API, like OpenAI, OpenRouter, Gemini or a local Ollama
-- `grouping.url` (`GROUPING_URL`): for `openai`, the API address up to its version, like `https://api.openai.com/v1` or `http://localhost:11434/v1`
-- `grouping.model` (`GROUPING_MODEL`): for `openai`, the model to ask, like `gpt-4o-mini` or `llama3.1`
-- `grouping.api_key` (`GROUPING_API_KEY`): for `openai`, sent as `Authorization: Bearer`; leave it empty for a local server
-- `max_untracked.listed` (`MAX_UNTRACKED_LISTED`): for `prv .`, how many untracked files are listed at most, 1000 by default
-- `max_untracked.files` (`MAX_UNTRACKED_FILES`): for `prv .`, how many of the listed untracked files are read at most, 300 by default
-- `max_untracked.total_bytes` (`MAX_UNTRACKED_TOTAL_BYTES`): for `prv .`, how many bytes of untracked files are read at most, 10485760 (10 MiB) by default
-- `grouping.max_files` (`GROUPING_MAX_FILES`): how many files are sent to the grouping AI at most, 300 by default; the rest go to "Ungrouped"
-- `grouping.max_chars` (`GROUPING_MAX_CHARS`): how many characters of the files' changes are sent to the grouping AI at most, 200000 by default (fits a 128k token model)
-- `clef.workers` (`CLEF_WORKERS`): how many hunks are checked by Ollama at once, 4 by default; lower it for a local Ollama on a small machine
-- `clef.timeout_seconds` (`CLEF_TIMEOUT_SECONDS`): how long Ollama may take to check one hunk, 180 by default, at most 86400 (a day)
-- `grouping.timeout_seconds` (`GROUPING_TIMEOUT_SECONDS`): how long the grouping AI (`claude` or the `openai` server) may take to answer, 180 by default, at most 86400 (a day)
-- `test_folders.functional` (`FUNCTIONAL_TEST_FOLDERS`): folder names whose files go to the Functional tab, like `[e2e, integration-test]`. By default, a file in an `integration-test` folder, or in a top-level folder named like a test folder (`tests`, `e2e-tests`), is a functional test; once set, only the listed folders are
-- `test_folders.blackbox` (`BLACKBOX_TEST_FOLDERS`): folder names whose files go to the Blackbox tab, `[blackbox_tests]` by default; a file name with `blackbox` in it is a blackbox test too
-- `test_folders.unit` (`UNIT_TEST_FOLDERS`): folder names whose files go to the Unit tab, `[test, tests, __tests__, spec]` by default
-- `test_folders.unit_suffixes` (`UNIT_TEST_SUFFIXES`): endings of a file name (without its extension) that make it a unit test, `[.test, .spec, _test, _tests, _spec, Test, Tests]` by default; files named `test`, `tests` or starting with `test_` are unit tests too
+- `openai` as `check.provider` needs `check.url` and `check.model`; as `grouping.provider`, `grouping.url` and `grouping.model`
+- `decision.default: cloud` needs `decision.api_key`; without it prv starts, but hunks stay unchecked
 
-A file is put in the first tab that matches: Functional folders, then Blackbox, then (by default) a top-level test folder, then Unit.
+A missing required setting or a wrong value stops prv at startup and names the setting. So do an unknown key in the file and the old names: the `ollama:` and `clef:` sections and the old `OLLAMA_*` and `CLEF_*` variables are now `decision` and `check`. Ollama's own variables, like `OLLAMA_API_KEY` and `OLLAMA_CONTEXT_LENGTH`, are left alone and not read: set `DECISION_API_KEY` instead.
 
-The `openai` provider asks for the groups' JSON schema, and asks again without it if the server rejects it; the answer is then read from the model's text. A local model needs a context window large enough for the prompt (with Ollama, raise `OLLAMA_CONTEXT_LENGTH` for big PRs).
+The file is `$XDG_CONFIG_HOME/prv/config.yaml` when that is set. Each setting can also come from the environment variable in the table, which wins over the file unless it is blank. Lists are YAML lists in the file and comma-separated in a variable, like `UNIT_TEST_FOLDERS=test,spec`. Nothing in the current directory is read, so a repo cannot send your API key or diffs elsewhere. The old `~/.config/prv/.env` stops prv until its settings are moved to `config.yaml` and it is deleted.
 
-The test folder settings are YAML lists in the file and comma-separated lists in a variable, like `UNIT_TEST_FOLDERS=test,spec`. An unknown key in the file stops prv with its line.
+A file holding an API key must be private: otherwise prv stops and shows the `chmod 600` that fixes it. To keep keys out of the file, set `DECISION_API_KEY`, `CHECK_API_KEY` and `GROUPING_API_KEY` in your environment.
 
-If `XDG_CONFIG_HOME` is set, the file is `$XDG_CONFIG_HOME/prv/config.yaml` instead. A real environment variable takes precedence over that file, unless it is blank. Nothing in the current directory is read, so a repo cannot send your API key or its diffs to another host.
+### No-op checks
 
-A file holding an API key must be private: if other users can open it, prv stops and shows the `chmod 600` command that fixes it. To keep keys out of the file, set `OLLAMA_API_KEY` and `GROUPING_API_KEY` in your environment instead. The old `~/.config/prv/.env` is no longer read: prv stops until its settings are moved to `config.yaml` and it is deleted.
+| Setting | Variable | Default | |
+|---|---|---|---|
+| `check.provider` | `CHECK_PROVIDER` | `decision` | `decision` (the model below), `openai` (any OpenAI chat completions API) or `claude` (the CLI) |
+| `check.url` | `CHECK_URL` | | `openai`: the API address up to its version, like `https://api.openai.com/v1` or `http://localhost:11434/v1` |
+| `check.model` | `CHECK_MODEL` | | `openai`: the model, like `gpt-4o-mini` |
+| `check.api_key` | `CHECK_API_KEY` | | `openai`: sent as `Authorization: Bearer`; empty for a local server |
+| `check.workers` | `CHECK_WORKERS` | 4 | check requests sent at once; lower it for a local model on a small machine |
+| `check.batch_size` | `CHECK_BATCH_SIZE` | 10 | hunks of one file per request for `openai` and `claude` (at most 60 KiB); the decision model takes one at a time |
+| `check.timeout_seconds` | `CHECK_TIMEOUT_SECONDS` | 180 | how long one check request may take, at most 86400 |
+| `decision.default` | `DECISION_DEFAULT` | `local` | which Ollama the decision model runs on: `local` or `cloud` |
+| `decision.local_host` | `DECISION_LOCAL_HOST` | `http://localhost:11434` | the local Ollama |
+| `decision.cloud_host` | `DECISION_CLOUD_HOST` | `https://ollama.com` | Ollama Cloud |
+| `decision.api_key` | `DECISION_API_KEY` | | the Ollama Cloud key, only sent with `cloud` |
+| `decision.model` | `DECISION_MODEL` | `clef` | the decision model |
+| `thresholds.noop` | `NOOP_THRESHOLD` | 95 | how sure (%, above 0 to 100) the check must be to move a hunk to No-ops |
+| `thresholds.warning` | `WARNING_THRESHOLD` | 90 | from how sure (%) a hunk is marked probably a no-op in its tab; at most `thresholds.noop`, which is the default when lower |
+
+A chat model gets up to `check.batch_size` hunks of one file per request, so one file's text cannot sway another file's checks; each hunk is fenced as data, and answers how sure it is, from 0 to 100, that each is a no-op. A hunk it leaves out, or answers badly, stays unchecked; `R` asks again.
+
+### Grouping
+
+| Setting | Variable | Default | |
+|---|---|---|---|
+| `grouping.provider` | `GROUPING_PROVIDER` | `claude` | `claude` (the CLI) or `openai` (any OpenAI chat completions API, like OpenAI, OpenRouter, Gemini or Ollama) |
+| `grouping.url` | `GROUPING_URL` | | `openai`: the API address up to its version |
+| `grouping.model` | `GROUPING_MODEL` | | `openai`: the model |
+| `grouping.api_key` | `GROUPING_API_KEY` | | `openai`: sent as `Authorization: Bearer`; empty for a local server |
+| `grouping.max_files` | `GROUPING_MAX_FILES` | 300 | files sent at most; the rest go to "Ungrouped" |
+| `grouping.max_chars` | `GROUPING_MAX_CHARS` | 200000 | characters of changes sent at most (fits a 128k token model) |
+| `grouping.timeout_seconds` | `GROUPING_TIMEOUT_SECONDS` | 180 | how long the answer may take, at most 86400 |
+
+The `openai` providers ask for a JSON schema, and ask again without it if the server rejects it; the answer is then read from the model's text. A local model needs a context window big enough for the prompt (with Ollama, raise `OLLAMA_CONTEXT_LENGTH` for big PRs).
+
+### Untracked files and test folders
+
+| Setting | Variable | Default | |
+|---|---|---|---|
+| `max_untracked.listed` | `MAX_UNTRACKED_LISTED` | 1000 | `prv .`: untracked files listed at most |
+| `max_untracked.files` | `MAX_UNTRACKED_FILES` | 300 | `prv .`: listed untracked files read at most |
+| `max_untracked.total_bytes` | `MAX_UNTRACKED_TOTAL_BYTES` | 10485760 | `prv .`: bytes of untracked files read at most (10 MiB) |
+| `test_folders.functional` | `FUNCTIONAL_TEST_FOLDERS` | | folders whose files go to Functional, like `[e2e, integration-test]` |
+| `test_folders.blackbox` | `BLACKBOX_TEST_FOLDERS` | `[blackbox_tests]` | folders whose files go to Blackbox; a file name with `blackbox` counts too |
+| `test_folders.unit` | `UNIT_TEST_FOLDERS` | `[test, tests, __tests__, spec]` | folders whose files go to Unit |
+| `test_folders.unit_suffixes` | `UNIT_TEST_SUFFIXES` | `[.test, .spec, _test, _tests, _spec, Test, Tests]` | file name endings (before the extension) that make a unit test; files named `test`, `tests` or starting with `test_` are too |
+
+Without `test_folders.functional`, files in an `integration-test` folder, or in a top-level folder named like a test folder (`tests`, `e2e-tests`), are functional tests; once set, only the listed folders are. A file goes to the first tab that matches: Functional, Blackbox, the top-level test folder guess, then Unit.
 
 ## Usage
 
@@ -74,13 +98,15 @@ prv <number>        # open a PR in the current repo
 prv .               # review the uncommitted changes of the repo you are in
 ```
 
-`prv .` shows everything not committed yet, staged or not (`git diff HEAD`), plus the untracked files when there are any. Untracked files are treated like any change: their contents are checked by Clef (on Ollama Cloud with `ollama.default: cloud`) and sent to the grouping AI, so keep secrets out of them or in `.gitignore`. To keep a missing `.gitignore` from flooding prv, how many untracked files are read is limited (`max_untracked` above).
+`prv .` shows everything not committed yet, staged or not (`git diff HEAD`), plus untracked files. Their contents are sent to the check provider and the grouping AI like any change, so keep secrets out of them or in `.gitignore`; how many are read is limited (`max_untracked` above). It refreshes on its own when a file or the git index changes (ignored files and `.git` are not watched); `r` refreshes by hand.
 
-While `prv .` is open, it refreshes on its own when a file changes or a git command run outside prv (like `git add` or `git checkout`) changes the index. Files git ignores and the rest of `.git` are not watched, and `r` still refreshes by hand.
+In the file list:
 
-In the file list, `[x]` (green) is a fully staged file, `[~]` (yellow) a partly staged one and `[ ]` an unstaged one; a folder or group is `[~]` when only some of its files are staged. A partly staged file's diff shows its unstaged changes, then its staged ones. A red `!` marks a file in conflict until it is staged.
+- Without groups, a `/` row at the top holds every file of the tab: `space` on it marks (in `prv .`, stages) them all, `Enter` collapses it.
+- `[x]` (green) is fully staged, `[~]` (yellow) partly staged, `[ ]` unstaged; a folder or group is `[~]` when only some of its files are staged. A partly staged file's diff shows its unstaged changes, then its staged ones.
+- A red `!` marks a file in conflict until it is staged.
 
-While a commit, pull or push runs, prv steps aside and gives git the terminal, so an SSH passphrase, a new host's fingerprint, a password or a signing PIN can be typed as usual; prv comes back when git is done. Ctrl-C there cancels only git, and prv stays open.
+During a commit, pull or push, prv gives git the terminal, so passphrases, fingerprints, passwords and signing PINs work as usual; prv comes back when git is done, and Ctrl-C there cancels only git.
 
 Press `?` inside the app to see every key. The main ones:
 
@@ -98,7 +124,7 @@ Press `?` inside the app to see every key. The main ones:
 | `/` | search the diff (in the PR list: filter PRs) |
 | `n` / `N` | next / previous search match |
 | `r` | refresh the PR or local changes; hunks whose check failed stay unchecked |
-| `R` | check unchecked hunks again (after an Ollama error, also after a refresh) |
+| `R` | check unchecked hunks again (after a check error, also after a refresh) |
 | `C` | commit the staged files (`prv .` only) |
 | `p` / `P` | `git pull` / `git push` (`prv .` only) |
 | `A` | approve the PR, after a `y` to confirm (PRs only, needs `gh`) |

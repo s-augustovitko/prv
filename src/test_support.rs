@@ -6,6 +6,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::thread;
+use std::time::Duration;
 
 use crate::app::Effect;
 use crate::config::Config;
@@ -54,6 +55,8 @@ pub struct Call {
     pub program: String,
     pub args: Vec<String>,
     pub stdin: Option<String>,
+    /// The timeout of a `run_with_timeout` call; `None` for `run`.
+    pub timeout: Option<Duration>,
 }
 
 impl FakeRunner {
@@ -80,10 +83,34 @@ impl FakeRunner {
 
 impl CommandRunner for FakeRunner {
     fn run(&self, program: &str, args: &[&str], stdin: Option<&str>) -> Result<String, String> {
+        self.reply(program, args, stdin, None)
+    }
+
+    fn run_with_timeout(
+        &self,
+        program: &str,
+        args: &[&str],
+        stdin: Option<&str>,
+        timeout: Duration,
+    ) -> Result<String, String> {
+        self.reply(program, args, stdin, Some(timeout))
+    }
+}
+
+impl FakeRunner {
+    /// Records the call and returns the next reply.
+    fn reply(
+        &self,
+        program: &str,
+        args: &[&str],
+        stdin: Option<&str>,
+        timeout: Option<Duration>,
+    ) -> Result<String, String> {
         self.calls.lock().unwrap().push(Call {
             program: program.to_string(),
             args: args.iter().map(|arg| (*arg).to_string()).collect(),
             stdin: stdin.map(str::to_string),
+            timeout,
         });
         self.replies
             .lock()

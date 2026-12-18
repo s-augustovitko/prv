@@ -13,22 +13,11 @@ const DIFF: &str =
 /// A runner answering like git in a repository at `root` with `untracked` files and `unstaged`
 /// paths, then giving `blob_ids` to `git hash-object` in order.
 fn git_in(root: &str, untracked: &str, unstaged: &str, blob_ids: &[&str]) -> FakeRunner {
-    git_in_diff(root, DIFF, untracked, unstaged, blob_ids)
-}
-
-/// Like `git_in`, with `diff` as the changes since the last commit.
-fn git_in_diff(
-    root: &str,
-    diff: &str,
-    untracked: &str,
-    unstaged: &str,
-    blob_ids: &[&str],
-) -> FakeRunner {
     let root_line = format!("{root}\n");
     let replies = [
         root_line.as_str(),
         "abc123\n",
-        diff,
+        DIFF,
         untracked,
         unstaged,
         "",
@@ -41,6 +30,12 @@ fn git_in_diff(
     FakeRunner::new(replies)
 }
 
+/// A runner answering like git in `/repo` with the rename diff and the given unstaged path.
+fn renamed_diff_in(unstaged: &str) -> FakeRunner {
+    let replies = ["/repo\n", "abc123\n", RENAME_DIFF, "", unstaged, "", ""];
+    FakeRunner::new(replies.into_iter().map(Ok).collect())
+}
+
 /// A runner answering like git in `/repo` with `diff` and no untracked files, where the
 /// `unstaged`, `staged` and `unmerged` listings are as given.
 fn git_with_index(diff: &str, unstaged: &str, staged: &str, unmerged: &str) -> FakeRunner {
@@ -48,15 +43,15 @@ fn git_with_index(diff: &str, unstaged: &str, staged: &str, unmerged: &str) -> F
     FakeRunner::new(replies.into_iter().map(Ok).collect())
 }
 
+#[derive(Default)]
+struct SplitDiffs<'a> {
+    staged: &'a str,
+    unstaged: &'a str,
+}
+
 /// Like `git_with_index`, then answering `git diff --cached` and `git diff` of the partly staged
-/// files with `staged_diff` and `unstaged_diff`.
-fn git_with_split(
-    diff: &str,
-    unstaged: &str,
-    staged: &str,
-    staged_diff: &str,
-    unstaged_diff: &str,
-) -> FakeRunner {
+/// files with `split`.
+fn git_with_split(diff: &str, unstaged: &str, staged: &str, split: &SplitDiffs<'_>) -> FakeRunner {
     let replies = [
         "/repo\n",
         "abc123\n",
@@ -65,8 +60,8 @@ fn git_with_split(
         unstaged,
         staged,
         "",
-        staged_diff,
-        unstaged_diff,
+        split.staged,
+        split.unstaged,
     ];
     FakeRunner::new(replies.into_iter().map(Ok).collect())
 }
@@ -177,13 +172,13 @@ fn a_file_with_unstaged_changes_is_not_staged() {
 
 #[test]
 fn a_rename_with_its_old_path_unstaged_is_not_staged() {
-    let runner = git_in_diff("/repo", RENAME_DIFF, "", "old.rs\0", &[]);
+    let runner = renamed_diff_in("old.rs\0");
     assert_eq!(staged_in(&runner), Some(string_set(&[])));
 }
 
 #[test]
 fn a_rename_with_nothing_unstaged_is_staged() {
-    let runner = git_in_diff("/repo", RENAME_DIFF, "", "", &[]);
+    let runner = renamed_diff_in("");
     assert_eq!(staged_in(&runner), Some(string_set(&["new.rs"])));
 }
 
@@ -201,7 +196,7 @@ fn a_staged_file_gone_from_disk_is_shown_unstaged() {
 
 #[test]
 fn a_renamed_files_old_path_is_not_shown_again() {
-    let runner = git_in_diff("/repo", RENAME_DIFF, "", "old.rs\0", &[]);
+    let runner = renamed_diff_in("old.rs\0");
     let changes = fetch_local_changes(&runner, UntrackedLimits::default()).unwrap();
     let paths: Vec<&str> = changes
         .files
@@ -213,7 +208,15 @@ fn a_renamed_files_old_path_is_not_shown_again() {
 
 #[test]
 fn a_file_with_staged_and_unstaged_changes_is_partly_staged() {
-    let runner = git_with_split(DIFF, "src/a.rs\0", "src/a.rs\0", DIFF, "");
+    let runner = git_with_split(
+        DIFF,
+        "src/a.rs\0",
+        "src/a.rs\0",
+        &SplitDiffs {
+            staged: DIFF,
+            unstaged: "",
+        },
+    );
     let changes = fetch_local_changes(&runner, UntrackedLimits::default()).unwrap();
     assert_eq!(changes.partly_staged, string_set(&["src/a.rs"]));
     let split = &changes.split_hunks["src/a.rs"];
@@ -261,10 +264,15 @@ fn a_file_changed_only_on_one_side_is_not_partly_staged() {
 
 #[test]
 fn a_rename_is_partly_staged_under_its_old_or_new_path() {
-    let runner = git_with_split(RENAME_DIFF, "new.rs\0", "old.rs\0new.rs\0", "", "");
+    let runner = git_with_split(
+        RENAME_DIFF,
+        "new.rs\0",
+        "old.rs\0new.rs\0",
+        &SplitDiffs::default(),
+    );
     let changes = fetch_local_changes(&runner, UntrackedLimits::default()).unwrap();
     assert_eq!(changes.partly_staged, string_set(&["new.rs"]));
-    let runner = git_with_split(RENAME_DIFF, "old.rs\0", "new.rs\0", "", "");
+    let runner = git_with_split(RENAME_DIFF, "old.rs\0", "new.rs\0", &SplitDiffs::default());
     let changes = fetch_local_changes(&runner, UntrackedLimits::default()).unwrap();
     assert_eq!(changes.partly_staged, string_set(&["new.rs"]));
 }

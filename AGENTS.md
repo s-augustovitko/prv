@@ -24,6 +24,10 @@ Stupid Simple). When two solutions meet the requirements, pick the simpler one.
   improve to the developer instead.
 - Keep functions short and flat: return early instead of nesting, and avoid clever one-liners
   and indirection.
+- Use at most four parameters; group values that belong together in a struct instead.
+- Keep state and control flow explicit: no hidden initialization or dependency-injection
+  containers. Pass dependencies explicitly and wire them once in `main.rs`. Mutable static state
+  belongs only at process boundaries that cannot receive explicit state, such as signal handlers.
 - Every file has one clear purpose and stays short: under 300 lines, not counting tests. When a
   file grows past that, split it by topic into submodules (`src/<module>/<topic>.rs`); each can
   add its own `impl` block to the module's types. Import names from where they are defined.
@@ -35,13 +39,18 @@ Stupid Simple). When two solutions meet the requirements, pick the simpler one.
   Use `///` on items and `//` only inside functions. No commented-out code.
 - Do not restate defaults: pass a flag or option to a program or crate only to change its
   default behavior.
+- Fix the root cause, not the symptom: find why it fails and fix it there, with a test that fails
+  for that reason. Do not hide a failure with a special-case `if`, retry, sleep, longer timeout,
+  fallback or catch-and-ignore. If the real fix is out of scope, say so and ask.
 
 ## Rust
 
 - Write idiomatic Rust for edition 2024.
-- Fallible functions return `Result<T, String>` with a message the user can read that names what
-  failed, like the program, path or setting. Use `?` to pass errors up.
-- Never use `unwrap()`, `expect()`, `panic!` or `unsafe`.
+- Fallible application functions return `Result<T, String>` with a message the user can read that
+  names what failed, like the program, path or setting. Low-level I/O helpers may keep native
+  error types until a boundary converts them with user-readable context. Use `?` to pass errors up.
+- Never use `unwrap()`, `expect()`, `panic!` or `unsafe` in production code. Tests may use the
+  first three; `unsafe` remains forbidden everywhere.
 - Borrow (`&str`, `&[T]`, `&Path`) instead of taking ownership when the function does not
   need to own the value. Do not add lifetimes to a struct just to avoid a cheap clone.
 - Keep items private unless another module needs them.
@@ -52,10 +61,13 @@ Stupid Simple). When two solutions meet the requirements, pick the simpler one.
 
 - Make values that differ between users or repositories configurable, read from the environment
   or the user `config.yaml` (`src/config.rs`).
-- Every setting has a default that keeps the app working when it is not set, and a wrong value
-  stops the app at startup with a clear message.
-- `.example.yaml` and the README's configuration list show every setting with its default (ask
-  before editing the README, see Docs and CI).
+- Every optional setting has a default that keeps the app working when it is not set. A missing
+  required setting or a wrong value stops the app at startup with a clear message.
+- API keys and other secrets come only from the environment or the user `config.yaml`. Never
+  commit or log them, include them in errors, or send them to a service other than their
+  configured provider.
+- `.example.yaml` and the README's configuration list show every setting, with its default when
+  one exists (ask before editing the README, see Docs and CI).
 
 ## Linting
 
@@ -67,11 +79,13 @@ Stupid Simple). When two solutions meet the requirements, pick the simpler one.
 
 - Work test-first: write a unit test for the behavior, see it fail for the expected reason, then
   write the least code that makes it pass. A bug fix starts with a test that reproduces the bug.
-- Every change comes with unit tests that cover the happy path, every error it returns, and the
-  edge cases that apply to its inputs: empty, zero, limits and one past them, Unicode,
-  duplicates and missing optional values.
+- Every behavior change and bug fix comes with unit tests that cover the happy path, every error
+  it returns, and the edge cases that apply to its inputs: empty, zero, limits and one past them,
+  Unicode, duplicates and missing optional values.
 - Test the expected behavior, not the implementation: assert the observable result (return
   value, error, drawn screen). A test that still passes when the code is wrong is not a test.
+- When several inputs check one behavior, use one table of cases and a simple loop, with no
+  clever helpers. Assertion failure messages must identify the input.
 - Each test passes alone and in any order.
 - Tests live in their own file next to the code they test: the file ends with
   `#[cfg(test)] mod tests;` and the tests go in `src/<module>/tests.rs` (or
@@ -82,6 +96,7 @@ Stupid Simple). When two solutions meet the requirements, pick the simpler one.
 - Tests never touch the real world: fake external programs with `FakeRunner`, use `TempDir` for
   files, and a local `TcpListener` for HTTP. The only exception are the tests of `SystemRunner`
   itself, which run small standard programs like `sh`, `cat` and `sleep`.
+- A fake shared by tests or threads guards its state with a `Mutex`.
 - Test names describe the behavior they check, like `failed_check_is_unchecked_and_shown`.
 - Prefer `assert_eq!` over `assert!` when comparing values, so a failure shows both sides.
 
@@ -104,8 +119,8 @@ Stupid Simple). When two solutions meet the requirements, pick the simpler one.
   ```
 
 - Run the app and check the change works, including edge cases: `cargo run -- .` in a scratch
-  git repository under the scratch or temp folder, with `OLLAMA_DEFAULT=local` and
-  `OLLAMA_LOCAL_HOST` set to an unused local port, so no diff leaves the machine.
+  git repository under the scratch or temp folder, with `DECISION_DEFAULT=local` and
+  `DECISION_LOCAL_HOST` set to an unused local port, so no diff leaves the machine.
 - Review the diff: happy paths, failure paths, the code connected to the change, and security.
 - If a check cannot be run, say which one and why; never skip it silently.
 

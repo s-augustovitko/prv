@@ -20,6 +20,7 @@ use super::{
 fn open_local(app: &mut App, staged: &[&str]) {
     app.handle_message(loaded(app, Ok(local_changes(staged))));
     press(app, KeyCode::Down);
+    press(app, KeyCode::Down);
 }
 
 fn git(action: GitAction) -> Vec<Effect> {
@@ -62,10 +63,37 @@ fn space_unstages_a_fully_staged_folder() {
 }
 
 #[test]
+fn space_on_the_partly_staged_root_stages_every_file_of_the_tab() {
+    let dir = TempDir::new();
+    let mut app = app(&dir);
+    let all = ["src/a.rs", "src/b.rs", "logo.png"];
+    app.handle_message(loaded(&app, Ok(local_changes(&["src/b.rs"]))));
+    let effects = press(&mut app, KeyCode::Char(' '));
+    assert_eq!(
+        effects,
+        git(GitAction::Stage(all.map(String::from).to_vec()))
+    );
+}
+
+#[test]
+fn space_on_the_fully_staged_root_unstages_every_file_of_the_tab() {
+    let dir = TempDir::new();
+    let mut app = app(&dir);
+    let all = ["src/a.rs", "src/b.rs", "logo.png"];
+    app.handle_message(loaded(&app, Ok(local_changes(&all))));
+    let effects = press(&mut app, KeyCode::Char(' '));
+    assert_eq!(
+        effects,
+        git(GitAction::Unstage(all.map(String::from).to_vec()))
+    );
+}
+
+#[test]
 fn space_in_a_pr_still_saves_a_mark() {
     let dir = TempDir::new();
     let mut app = app(&dir);
     app.handle_message(loaded(&app, Ok(sample_pr())));
+    press(&mut app, KeyCode::Down);
     press(&mut app, KeyCode::Down);
     assert_eq!(press(&mut app, KeyCode::Char(' ')), Vec::new());
     let store = Store::new(dir.path().into());
@@ -79,8 +107,12 @@ fn git_keys_wait_for_the_running_command() {
     open_local(&mut app, &[]);
     press(&mut app, KeyCode::Char(' '));
     for key in [' ', 'C', 'p', 'P'] {
-        assert_eq!(press(&mut app, KeyCode::Char(key)), Vec::new());
-        assert_eq!(app.status, WAIT_FOR_ACTION);
+        assert_eq!(
+            press(&mut app, KeyCode::Char(key)),
+            Vec::new(),
+            "key {key:?}"
+        );
+        assert_eq!(app.status, WAIT_FOR_ACTION, "key {key:?}");
     }
     assert_eq!(app.commit_message, None);
 }
@@ -230,8 +262,12 @@ fn git_keys_in_a_pr_say_they_are_local_only() {
     let mut app = app(&dir);
     app.handle_message(loaded(&app, Ok(sample_pr())));
     for key in ['C', 'p', 'P'] {
-        assert_eq!(press(&mut app, KeyCode::Char(key)), Vec::new());
-        assert_eq!(app.status, LOCAL_ONLY);
+        assert_eq!(
+            press(&mut app, KeyCode::Char(key)),
+            Vec::new(),
+            "key {key:?}"
+        );
+        assert_eq!(app.status, LOCAL_ONLY, "key {key:?}");
     }
     assert_eq!(app.commit_message, None);
 }
@@ -394,8 +430,15 @@ fn quitting_waits_for_a_running_git_command_and_its_reload() {
         (KeyCode::Esc, KeyModifiers::NONE),
     ];
     for (code, modifiers) in quit_keys {
-        assert_eq!(press_with(&mut app, code, modifiers), Vec::new());
-        assert_eq!(app.status, WAIT_FOR_ACTION);
+        assert_eq!(
+            press_with(&mut app, code, modifiers),
+            Vec::new(),
+            "key {code:?} with {modifiers:?}"
+        );
+        assert_eq!(
+            app.status, WAIT_FOR_ACTION,
+            "key {code:?} with {modifiers:?}"
+        );
     }
     app.handle_message(WorkerMessage::ActionDone(Ok(String::new())));
     assert_eq!(press(&mut app, KeyCode::Char('q')), Vec::new());

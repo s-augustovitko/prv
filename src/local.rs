@@ -27,7 +27,7 @@ const DIFF_FLAGS: [&str; 5] = [
 ];
 
 /// How many untracked files are listed, and how many of them (and how many bytes) are read at
-/// most: a missing `.gitignore` could otherwise list and send a whole `node_modules` to Clef.
+/// most: a missing `.gitignore` could otherwise list and send a whole `node_modules` to the check.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct UntrackedLimits {
     pub listed: usize,

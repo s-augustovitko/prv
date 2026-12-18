@@ -27,12 +27,49 @@ fn cache_key_ignores_line_numbers_but_not_other_inputs() {
     let a = hunk("@@ -1 +1 @@ ctx", &["+x"]);
     let moved = hunk("@@ -9 +9 @@ ctx", &["+x"]);
     let other = hunk("@@ -1 +1 @@ ctx", &["+y"]);
-    let key = cache_key("host", "model", "path", &a);
-    assert_eq!(key, cache_key("host", "model", "path", &moved));
-    assert_ne!(key, cache_key("host", "model", "path", &other));
-    assert_ne!(key, cache_key("other", "model", "path", &a));
-    assert_ne!(key, cache_key("host", "other", "path", &a));
-    assert_ne!(key, cache_key("host", "model", "other", &a));
+    let checker = |host: &str, model: &str, question_hash: &str| Checker {
+        host: host.to_string(),
+        model: model.to_string(),
+        question_hash: question_hash.to_string(),
+    };
+    let base = checker("host", "model", "question");
+    let key = cache_key(&base, "path", &a);
+    assert_eq!(key, cache_key(&base, "path", &moved));
+    assert_ne!(key, cache_key(&base, "path", &other));
+    assert_ne!(
+        key,
+        cache_key(&checker("other", "model", "question"), "path", &a)
+    );
+    assert_ne!(
+        key,
+        cache_key(&checker("host", "other", "question"), "path", &a)
+    );
+    assert_ne!(
+        key,
+        cache_key(&checker("host", "model", "other"), "path", &a)
+    );
+    assert_ne!(key, cache_key(&base, "other", &a));
+}
+
+#[test]
+fn cache_keys_stay_the_same_as_before_checkers() {
+    let a = hunk("@@ -1 +1 @@ ctx", &["+x"]);
+    let checker = Checker {
+        host: "host".to_string(),
+        model: "model".to_string(),
+        question_hash: "question".to_string(),
+    };
+    assert_eq!(
+        cache_key(&checker, "path", &a),
+        sha256_hex(&[
+            "host",
+            "model",
+            "question",
+            "path",
+            &a.content_without_line_numbers()
+        ]),
+        "answers cached by an older prv are still found"
+    );
 }
 
 #[test]
@@ -47,7 +84,7 @@ fn nothing_saved_loads_empty() {
 fn cache_round_trips() {
     let dir = TempDir::new();
     let store = Store::new(dir.path().join("nested"));
-    let cache = ClefCache::from([(
+    let cache = CheckCache::from([(
         "key".to_string(),
         CachedCheck {
             probability: 0.5,
@@ -101,7 +138,7 @@ fn unwritable_dir_is_an_error() {
     let blocker = dir.path().join("file");
     fs::write(&blocker, "").unwrap();
     let store = Store::new(blocker.clone());
-    let error = store.save_cache(&ClefCache::new()).unwrap_err();
+    let error = store.save_cache(&CheckCache::new()).unwrap_err();
     assert!(
         error.starts_with(&format!(
             "cannot write {}",
@@ -148,7 +185,7 @@ fn prune_forgets_old_cached_answers() {
     let dir = TempDir::new();
     let store = Store::new(dir.path().to_path_buf());
     let now = 100 * DAY;
-    let cache = ClefCache::from([
+    let cache = CheckCache::from([
         ("old".to_string(), check(now - 31 * DAY)),
         ("recent".to_string(), check(now - 29 * DAY)),
     ]);
@@ -191,10 +228,10 @@ fn saving_the_cache_keeps_answers_saved_by_another_window() {
     let dir = TempDir::new();
     let store = Store::new(dir.path().to_path_buf());
     store
-        .save_cache(&ClefCache::from([("theirs".to_string(), check(1))]))
+        .save_cache(&CheckCache::from([("theirs".to_string(), check(1))]))
         .unwrap();
     store
-        .save_cache(&ClefCache::from([("mine".to_string(), check(2))]))
+        .save_cache(&CheckCache::from([("mine".to_string(), check(2))]))
         .unwrap();
     let mut keys: Vec<String> = store.load_cache().into_keys().collect();
     keys.sort();

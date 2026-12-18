@@ -43,7 +43,7 @@ pub(super) fn untracked_files(
                     }
                     read_files += 1;
                     read_bytes += counted;
-                    regular_file(runner, root, path, &full_path, size)
+                    regular_file(runner, root, path, size)
                 }
                 // A folder (like a nested repository) or a file gone since the listing.
                 _ => file(path, FileContent::NoTextChanges, None),
@@ -55,20 +55,15 @@ pub(super) fn untracked_files(
 
 /// A regular untracked file, shown the way `git diff` will show it once added so a mark survives
 /// `git add`: one added hunk, or binary (git's NUL byte rule) with git's blob id.
-fn regular_file(
-    runner: &dyn CommandRunner,
-    root: &str,
-    path: &str,
-    full_path: &Path,
-    size: u64,
-) -> FileDiff {
+fn regular_file(runner: &dyn CommandRunner, root: &str, path: &str, size: u64) -> FileDiff {
     if size > MAX_HASHED_BYTES {
         return file(path, FileContent::TooLarge, Some(format!("{size} bytes")));
     }
     if size > MAX_UNTRACKED_FILE_BYTES {
         return file(path, FileContent::TooLarge, blob_id(runner, root, path));
     }
-    let Ok(bytes) = read_at_most(full_path, MAX_UNTRACKED_FILE_BYTES + 1) else {
+    let full_path = Path::new(root).join(path);
+    let Ok(bytes) = read_at_most(&full_path, MAX_UNTRACKED_FILE_BYTES + 1) else {
         return file(path, FileContent::NotRead, None);
     };
     // The file grew since its size was read.

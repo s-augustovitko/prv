@@ -8,6 +8,7 @@ fn call(program: &str, args: &[&str], stdin: Option<&str>) -> Call {
         program: program.to_string(),
         args: args.iter().map(|arg| (*arg).to_string()).collect(),
         stdin: stdin.map(str::to_string),
+        timeout: None,
     }
 }
 

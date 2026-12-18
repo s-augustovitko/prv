@@ -23,14 +23,10 @@ fn review_has_tabs_on_top_then_the_list_and_the_diff() {
 
 #[test]
 fn file_list_has_a_minimum_width_but_never_takes_over() {
-    let list_width = |width| {
-        review_areas(Rect::new(0, 0, width, 10), &titles(["a"; 5]))
-            .list
-            .width
-    };
-    assert_eq!(list_width(80), MIN_LIST_WIDTH);
-    assert_eq!(list_width(50), 25);
-    assert_eq!(list_width(200), 60);
+    for (width, want) in [(80, MIN_LIST_WIDTH), (50, 25), (200, 60)] {
+        let areas = review_areas(Rect::new(0, 0, width, 10), &titles(["a"; 5]));
+        assert_eq!(areas.list.width, want, "terminal width {width}");
+    }
 }
 
 #[test]
@@ -47,30 +43,47 @@ fn tab_titles_follow_their_widths() {
 
 #[test]
 fn inside_border_drops_one_cell_on_every_side() {
-    assert_eq!(inside_border(Rect::new(2, 3, 10, 5)), Rect::new(3, 4, 8, 3));
-    assert_eq!(inside_border(Rect::new(0, 0, 1, 1)).area(), 0);
+    for (area, want) in [
+        (Rect::new(2, 3, 10, 5), Rect::new(3, 4, 8, 3)),
+        (Rect::new(0, 0, 1, 1), Rect::new(0, 0, 0, 0)),
+    ] {
+        assert_eq!(inside_border(area), want, "area {area:?}");
+    }
 }
 
 #[test]
 fn window_start_moves_only_as_needed() {
-    assert_eq!(window_start(0, 2, 5, 20), 0);
-    assert_eq!(window_start(0, 7, 5, 20), 3);
-    assert_eq!(window_start(3, 5, 5, 20), 3);
-    assert_eq!(window_start(3, 1, 5, 20), 1);
-    assert_eq!(window_start(1, 4, 0, 20), 4);
+    for ((offset, selected, height, rows), want) in [
+        ((0, 2, 5, 20), 0),
+        ((0, 7, 5, 20), 3),
+        ((3, 5, 5, 20), 3),
+        ((3, 1, 5, 20), 1),
+        ((1, 4, 0, 20), 4),
+    ] {
+        assert_eq!(
+            window_start(offset, selected, height, rows),
+            want,
+            "offset {offset}, selected {selected}, height {height}, rows {rows}"
+        );
+    }
 }
 
 #[test]
 fn window_start_leaves_no_empty_space_below() {
-    assert_eq!(window_start(12, 19, 18, 20), 2, "the terminal grew");
-    assert_eq!(window_start(5, 6, 10, 8), 0, "everything fits");
+    for ((offset, selected, height, rows), want) in [((12, 19, 18, 20), 2), ((5, 6, 10, 8), 0)] {
+        assert_eq!(
+            window_start(offset, selected, height, rows),
+            want,
+            "offset {offset}, selected {selected}, height {height}, rows {rows}"
+        );
+    }
 }
 
 #[test]
 fn text_width_counts_wide_characters_twice() {
-    assert_eq!(text_width("abc"), 3);
-    assert_eq!(text_width("文件"), 4);
-    assert_eq!(text_width(""), 0);
+    for (text, want) in [("abc", 3), ("文件", 4), ("", 0)] {
+        assert_eq!(text_width(text), want, "text {text:?}");
+    }
 }
 
 #[test]

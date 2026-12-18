@@ -3,20 +3,24 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::category::TestFolders;
+use crate::check::CheckProvider;
 use crate::grouping::{GroupingProvider, PromptLimits};
 use crate::local::UntrackedLimits;
 use crate::verdict::Thresholds;
 use file::{read_config_file, setting_name};
 use parse::{as_percent, name_list, percentage, positive_number, seconds};
+use providers::{check_provider, grouping_provider};
 
 mod file;
 mod parse;
+mod providers;
 
 const DEFAULT_LOCAL_HOST: &str = "http://localhost:11434";
 const DEFAULT_CLOUD_HOST: &str = "https://ollama.com";
 const DEFAULT_MODEL: &str = "clef";
-const DEFAULT_CLEF_WORKERS: usize = 4;
-/// Local Clef's first model load is slow, and so is grouping a big PR.
+const DEFAULT_CHECK_WORKERS: usize = 4;
+const DEFAULT_CHECK_BATCH_SIZE: usize = 10;
+/// A local model's first load is slow, and so is grouping a big PR.
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(180);
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -36,7 +40,7 @@ impl Provider {
 
 #[derive(Clone)]
 pub struct Config {
-    /// Which Ollama prv uses: `OLLAMA_DEFAULT`.
+    /// Which Ollama the decision model runs on: `DECISION_DEFAULT`.
     pub provider: Provider,
     /// The host of that Ollama.
     pub host: String,
@@ -44,16 +48,17 @@ pub struct Config {
     pub api_key: String,
     pub model: String,
     pub thresholds: Thresholds,
+    pub check: CheckProvider,
     pub grouping: GroupingProvider,
     pub untracked_limits: UntrackedLimits,
     pub prompt_limits: PromptLimits,
     pub test_folders: TestFolders,
-    /// How many hunks are checked by Ollama at once.
-    pub clef_workers: usize,
-    /// How long Ollama may take to check one hunk.
-    pub clef_timeout: Duration,
-    /// How long the grouping AI may take to answer.
-    pub grouping_timeout: Duration,
+    /// How many hunks are checked at once.
+    pub check_workers: usize,
+    /// How many hunks a chat model is asked about in one request.
+    pub check_batch_size: usize,
+    /// How long one check request may take.
+    pub check_timeout: Duration,
 }
 
 impl Config {
@@ -70,20 +75,23 @@ impl Config {
                 .to_string()
         };
 
-        let provider = match value("OLLAMA_DEFAULT").map(|v| v.to_lowercase()) {
+        let provider = match value("DECISION_DEFAULT").map(|v| v.to_lowercase()) {
             None => Provider::Local,
             Some(v) if v == "local" => Provider::Local,
             Some(v) if v == "cloud" => Provider::Cloud,
             Some(v) => {
-                let name = setting_name("OLLAMA_DEFAULT");
+                let name = setting_name("DECISION_DEFAULT");
                 return Err(format!("{name} must be local or cloud, got {v:?}"));
             }
         };
         let (host, api_key) = match provider {
-            Provider::Local => (host("OLLAMA_LOCAL_HOST", DEFAULT_LOCAL_HOST), String::new()),
+            Provider::Local => (
+                host("DECISION_LOCAL_HOST", DEFAULT_LOCAL_HOST),
+                String::new(),
+            ),
             Provider::Cloud => (
-                host("OLLAMA_CLOUD_HOST", DEFAULT_CLOUD_HOST),
-                value("OLLAMA_API_KEY").unwrap_or_default(),
+                host("DECISION_CLOUD_HOST", DEFAULT_CLOUD_HOST),
+                value("DECISION_API_KEY").unwrap_or_default(),
             ),
         };
         let thresholds = thresholds(&value)?;
@@ -94,32 +102,10 @@ impl Config {
         };
         let timeout =
             |key: &str| value(key).map_or(Ok(DEFAULT_TIMEOUT), |v| seconds(&setting_name(key), &v));
+        let check_timeout = timeout("CHECK_TIMEOUT_SECONDS")?;
         let grouping_timeout = timeout("GROUPING_TIMEOUT_SECONDS")?;
-        let required = |key: &str| {
-            value(key).ok_or_else(|| {
-                format!(
-                    "{} is required when {} is openai",
-                    setting_name(key),
-                    setting_name("GROUPING_PROVIDER")
-                )
-            })
-        };
-        let grouping = match value("GROUPING_PROVIDER")
-            .map(|v| v.to_lowercase())
-            .as_deref()
-        {
-            None | Some("claude") => GroupingProvider::Claude,
-            Some("openai") => GroupingProvider::OpenAi {
-                url: required("GROUPING_URL")?.trim_end_matches('/').to_string(),
-                api_key: value("GROUPING_API_KEY").unwrap_or_default(),
-                model: required("GROUPING_MODEL")?,
-                timeout: grouping_timeout,
-            },
-            Some(other) => {
-                let name = setting_name("GROUPING_PROVIDER");
-                return Err(format!("{name} must be claude or openai, got {other:?}"));
-            }
-        };
+        let check = check_provider(&value, check_timeout)?;
+        let grouping = grouping_provider(&value, grouping_timeout)?;
         let count = |key: &str, default: usize| match limit(key)? {
             Some(number) => usize::try_from(number)
                 .map_err(|_| format!("{} is too big, got {number}", setting_name(key))),
@@ -143,15 +129,16 @@ impl Config {
             provider,
             host,
             api_key,
-            model: value("OLLAMA_MODEL").unwrap_or_else(|| DEFAULT_MODEL.to_string()),
+            model: value("DECISION_MODEL").unwrap_or_else(|| DEFAULT_MODEL.to_string()),
             thresholds,
+            check,
             grouping,
             untracked_limits,
             prompt_limits,
             test_folders,
-            clef_workers: count("CLEF_WORKERS", DEFAULT_CLEF_WORKERS)?,
-            clef_timeout: timeout("CLEF_TIMEOUT_SECONDS")?,
-            grouping_timeout,
+            check_workers: count("CHECK_WORKERS", DEFAULT_CHECK_WORKERS)?,
+            check_batch_size: count("CHECK_BATCH_SIZE", DEFAULT_CHECK_BATCH_SIZE)?,
+            check_timeout,
         })
     }
 
@@ -161,11 +148,14 @@ impl Config {
         env: impl Fn(&str) -> Option<String>,
         user_dir: Option<&Path>,
     ) -> Result<Config, String> {
+        if let Some(error) = renamed_variable_error(&env) {
+            return Err(error);
+        }
         let user_vars = match user_dir {
             Some(dir) => read_user_dir(dir)?,
             None => HashMap::new(),
         };
-        // A blank variable counts as unset, so `export OLLAMA_API_KEY=` does not hide the file.
+        // A blank variable counts as unset, so `export DECISION_API_KEY=` does not hide the file.
         Config::from_vars(|key| {
             env(key)
                 .filter(|value| !value.trim().is_empty())
@@ -236,13 +226,14 @@ impl std::fmt::Debug for Config {
             .field("api_key", &api_key)
             .field("model", &self.model)
             .field("thresholds", &self.thresholds)
+            .field("check", &self.check)
             .field("grouping", &self.grouping)
             .field("untracked_limits", &self.untracked_limits)
             .field("prompt_limits", &self.prompt_limits)
             .field("test_folders", &self.test_folders)
-            .field("clef_workers", &self.clef_workers)
-            .field("clef_timeout", &self.clef_timeout)
-            .field("grouping_timeout", &self.grouping_timeout)
+            .field("check_workers", &self.check_workers)
+            .field("check_batch_size", &self.check_batch_size)
+            .field("check_timeout", &self.check_timeout)
             .finish()
     }
 }
@@ -255,6 +246,27 @@ pub fn user_config_dir(get: impl Fn(&str) -> Option<String>) -> Option<PathBuf> 
     get("HOME")
         .filter(|home| !home.is_empty())
         .map(|home| PathBuf::from(home).join(".config/prv"))
+}
+
+/// Environment variables from before the decision and check settings were renamed, with their
+/// new names; a set one stops the app, so its value is not silently lost. `OLLAMA_API_KEY` is
+/// left out because Ollama's own tools read it too.
+const RENAMED_VARIABLES: [(&str, &str); 6] = [
+    ("OLLAMA_DEFAULT", "DECISION_DEFAULT"),
+    ("OLLAMA_LOCAL_HOST", "DECISION_LOCAL_HOST"),
+    ("OLLAMA_CLOUD_HOST", "DECISION_CLOUD_HOST"),
+    ("OLLAMA_MODEL", "DECISION_MODEL"),
+    ("CLEF_WORKERS", "CHECK_WORKERS"),
+    ("CLEF_TIMEOUT_SECONDS", "CHECK_TIMEOUT_SECONDS"),
+];
+
+fn renamed_variable_error(env: impl Fn(&str) -> Option<String>) -> Option<String> {
+    RENAMED_VARIABLES
+        .iter()
+        .find(|(old_name, _)| env(old_name).is_some_and(|value| !value.trim().is_empty()))
+        .map(|(old_name, new_name)| {
+            format!("{old_name} is no longer read: rename it to {new_name}")
+        })
 }
 
 /// The settings of `config.yaml` in the user config folder; an old `.env` there stops the app,

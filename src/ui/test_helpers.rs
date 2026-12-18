@@ -92,10 +92,10 @@ pub(super) fn review_state_with(change: impl FnOnce(&mut PullRequest)) -> Review
     ReviewState::new(pr, verdicts, Marks::new(), &TestFolders::default())
 }
 
-/// The sample review with `src/a.rs` selected, below its `src` folder.
+/// The sample review with `src/a.rs` selected, below the root and its `src` folder.
 pub(super) fn reviewing(dir: &TempDir) -> App {
     let mut state = review_state();
-    state.selected = 1;
+    state.selected = 2;
     app(dir, Screen::Review(Box::new(state)))
 }
 

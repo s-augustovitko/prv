@@ -81,7 +81,7 @@ impl Hunk {
             let (start, count) = text.split_once(',').unwrap_or((text, "1"));
             let start: usize = start.parse().ok()?;
             let count: usize = count.parse().ok()?;
-            Some(start..start + count.max(1))
+            Some(start..start.checked_add(count.max(1))?)
         };
         Some((range(ranges.next(), '-')?, range(ranges.next(), '+')?))
     }

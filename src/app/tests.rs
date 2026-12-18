@@ -5,12 +5,11 @@ use crate::app::test_helpers::{
     review_mut, sample_pr,
 };
 use crate::app::{App, Effect, Focus, Loading, Screen};
-use crate::config::Provider;
 use crate::diff::FileContent;
 use crate::github::PrListing;
 use crate::github::source::{PrArg, Source};
 use crate::review::Tab;
-use crate::store::{CachedCheck, ClefCache, Store};
+use crate::store::{CachedCheck, CheckCache, Store};
 use crate::test_support::{TempDir, config, file, pr_ref, pull_request, summary};
 use crate::worker::WorkerMessage;
 
@@ -19,7 +18,7 @@ fn new_app_uses_the_config_and_saved_cache() {
     let dir = TempDir::new();
     let store = Store::new(dir.path().to_path_buf());
     store
-        .save_cache(&ClefCache::from([(
+        .save_cache(&CheckCache::from([(
             "k".to_string(),
             CachedCheck {
                 probability: 0.5,
@@ -28,14 +27,13 @@ fn new_app_uses_the_config_and_saved_cache() {
         )]))
         .unwrap();
     let app = App::new(
-        config(&[("OLLAMA_DEFAULT", "cloud"), ("OLLAMA_MODEL", "m")]),
+        config(&[("DECISION_DEFAULT", "cloud"), ("DECISION_MODEL", "m")]),
         store,
         true,
     );
     assert!(matches!(app.screen, Screen::Loading(_)));
     assert_eq!(app.focus, Focus::Files);
-    assert_eq!(app.provider(), Provider::Cloud);
-    assert_eq!(app.model(), "m");
+    assert_eq!(app.check_label(), "cloud: m");
     assert_eq!(app.cache.len(), 1);
 }
 
@@ -207,12 +205,39 @@ fn a_late_refresh_after_going_back_is_dropped() {
     press(&mut app, KeyCode::Char('r'));
     let stale_request = app.pr_request;
     press(&mut app, KeyCode::Esc);
-    for result in [Ok(Box::new(sample_pr())), Err("timeout".to_string())] {
+    let replies = [
+        ("successful load", Ok(Box::new(sample_pr()))),
+        ("failed load", Err("timeout".to_string())),
+    ];
+    for (name, result) in replies {
         app.handle_message(WorkerMessage::PrLoaded {
             request: stale_request,
             result,
         });
-        assert!(matches!(&app.screen, Screen::Loading(Loading::PrList)));
+        assert!(
+            matches!(&app.screen, Screen::Loading(Loading::PrList)),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn the_check_label_names_the_check_provider_and_model() {
+    for (pairs, want) in [
+        (&[][..], "local: clef"),
+        (&[("CHECK_PROVIDER", "claude")], "claude"),
+        (
+            &[
+                ("CHECK_PROVIDER", "openai"),
+                ("CHECK_URL", "http://x/v1"),
+                ("CHECK_MODEL", "deepseek-v4"),
+            ],
+            "openai: deepseek-v4",
+        ),
+    ] {
+        let dir = TempDir::new();
+        let app = App::new(config(pairs), Store::new(dir.path().into()), true);
+        assert_eq!(app.check_label(), want, "{pairs:?}");
     }
 }
 
@@ -223,7 +248,9 @@ fn only_changed_marks_are_saved_so_other_windows_keep_theirs() {
     let mut second = app(&dir);
     open(&mut first);
     open(&mut second);
+    press(&mut first, KeyCode::Down);
     press(&mut first, KeyCode::Char(' '));
+    press(&mut second, KeyCode::Down);
     press(&mut second, KeyCode::Down);
     press(&mut second, KeyCode::Char(' '));
     let saved = Store::new(dir.path().into()).load_marks(&pr_ref().key());
@@ -267,8 +294,8 @@ fn the_file_list_scrolls_to_follow_the_selection() {
     app.resize(60, 24);
     assert_eq!(
         review(&app).list_offset,
-        2,
-        "a taller terminal shows more rows"
+        3,
+        "a taller terminal shows more rows: 18 of the root and 20 files"
     );
 }
 

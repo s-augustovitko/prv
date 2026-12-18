@@ -70,6 +70,12 @@ fn bad_headers_have_no_line_ranges() {
 }
 
 #[test]
+fn line_ranges_that_overflow_have_no_range() {
+    let header = format!("@@ -{},2 +1 @@", usize::MAX);
+    assert_eq!(hunk(&header, &[]).line_ranges(), None);
+}
+
+#[test]
 fn empty_input_has_no_files() {
     assert_eq!(parse_unified_diff(""), Vec::new());
     assert_eq!(

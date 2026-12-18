@@ -24,8 +24,9 @@ fn found(number: u64, title: &str, author: &str) -> PrSummary {
 
 #[test]
 fn positive_number_is_a_pr_number() {
-    assert_eq!(parse_pr_arg("42"), Ok(PrArg::Number(42)));
-    assert_eq!(parse_pr_arg(" 42 "), Ok(PrArg::Number(42)));
+    for arg in ["42", " 42 "] {
+        assert_eq!(parse_pr_arg(arg), Ok(PrArg::Number(42)), "{arg}");
+    }
 }
 
 #[test]
@@ -77,7 +78,11 @@ fn non_pr_github_urls_are_rejected() {
 
 #[test]
 fn url_without_the_github_prefix_is_rejected() {
-    assert!(parse_pr_url("https://example.com/o/r/pull/1").is_err());
+    let url = "https://example.com/o/r/pull/1";
+    assert_eq!(
+        parse_pr_url(url),
+        Err(format!("`{url}` is not a GitHub PR URL"))
+    );
 }
 
 #[test]
