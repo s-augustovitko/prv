@@ -18,11 +18,17 @@ use crate::worker::WorkerMessage;
 fn q_and_ctrl_c_quit() {
     let dir = TempDir::new();
     let mut app = app(&dir);
-    assert_eq!(press(&mut app, KeyCode::Char('q')), [Effect::Quit]);
-    assert_eq!(
-        press_with(&mut app, KeyCode::Char('c'), KeyModifiers::CONTROL),
-        [Effect::Quit]
-    );
+    let cases = [
+        (KeyCode::Char('q'), KeyModifiers::NONE),
+        (KeyCode::Char('c'), KeyModifiers::CONTROL),
+    ];
+    for (code, modifiers) in cases {
+        assert_eq!(
+            press_with(&mut app, code, modifiers),
+            [Effect::Quit],
+            "key {code:?} with {modifiers:?}"
+        );
+    }
 }
 
 #[test]
@@ -202,11 +208,11 @@ fn u_jumps_to_the_next_unreviewed_file() {
     let dir = TempDir::new();
     let mut app = app(&dir);
     open(&mut app);
-    review_mut(&mut app).selected = 1;
+    review_mut(&mut app).selected = 2;
     app.focus = Focus::Diff;
     press(&mut app, KeyCode::Char(' '));
     press(&mut app, KeyCode::Char('u'));
-    assert_eq!(review(&app).selected, 2);
+    assert_eq!(review(&app).selected, 3);
     assert_eq!(app.focus, Focus::Files);
     press(&mut app, KeyCode::Char(' '));
     press(&mut app, KeyCode::Char('u'));

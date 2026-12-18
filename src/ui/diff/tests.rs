@@ -25,7 +25,7 @@ fn diff_shows_colored_lines_and_markers() {
     assert_eq!(screenshot.style_of("@@ -1 +1 @@ fn").fg, Some(Color::Cyan));
     assert_eq!(screenshot.style_of("-old").fg, Some(Color::Red));
     assert_eq!(screenshot.style_of("+new").fg, Some(Color::Green));
-    state_mut(&mut app).selected = 2;
+    state_mut(&mut app).selected = 3;
     let screenshot = draw_app(&app, 100, 12);
     assert!(screenshot.text().contains("? unchecked: Ollama down"));
 }
@@ -35,7 +35,7 @@ fn checking_hunks_show_a_marker_and_progress() {
     let dir = TempDir::new();
     let mut app = reviewing(&dir);
     state_mut(&mut app).verdicts[1][0] = Verdict::Checking;
-    state_mut(&mut app).selected = 2;
+    state_mut(&mut app).selected = 3;
     let text = draw_app(&app, 100, 12).text();
     assert!(text.contains("… checking"));
     assert!(text.contains("checking 2/3 hunks…"));
@@ -45,7 +45,7 @@ fn checking_hunks_show_a_marker_and_progress() {
 fn files_without_hunks_show_a_description() {
     let dir = TempDir::new();
     let mut app = reviewing(&dir);
-    state_mut(&mut app).selected = 3;
+    state_mut(&mut app).selected = 4;
     assert!(
         draw_app(&app, 100, 12)
             .text()
@@ -53,16 +53,17 @@ fn files_without_hunks_show_a_description() {
     );
     let mut renamed = file("new.rs", FileContent::NoTextChanges);
     renamed.old_path = Some("old.rs".to_string());
-    assert_eq!(description(&renamed), "renamed from old.rs");
-    assert_eq!(
-        description(&file("a", FileContent::NoTextChanges)),
-        "no content changes"
-    );
-    assert_eq!(
-        description(&file("a", FileContent::TooLarge)),
-        "no diff to show (binary or too large)"
-    );
-    assert_eq!(description(&file("a", FileContent::Hunks(Vec::new()))), "");
+    for (diff, want) in [
+        (renamed, "renamed from old.rs"),
+        (file("a", FileContent::NoTextChanges), "no content changes"),
+        (
+            file("a", FileContent::TooLarge),
+            "no diff to show (binary or too large)",
+        ),
+        (file("a", FileContent::Hunks(Vec::new())), ""),
+    ] {
+        assert_eq!(description(&diff), want, "{diff:?}");
+    }
 }
 
 #[test]
@@ -111,7 +112,7 @@ fn line_number_columns_fit_the_largest_number() {
         ]);
     });
     state.verdicts[0][1] = Verdict::Real;
-    state.selected = 1;
+    state.selected = 2;
     let app = app(&dir, Screen::Review(Box::new(state)));
     assert_eq!(
         diff_texts(&app, 10, 80),
@@ -164,14 +165,12 @@ fn hidden_noop_hunks_are_announced_first() {
 
 #[test]
 fn hidden_hunks_note_counts_hunks() {
-    assert_eq!(
-        hidden_hunks_note(1).to_string(),
-        "▸ 1 no-op hunk hidden, see the No-ops tab"
-    );
-    assert_eq!(
-        hidden_hunks_note(2).to_string(),
-        "▸ 2 no-op hunks hidden, see the No-ops tab"
-    );
+    for (count, want) in [
+        (1, "▸ 1 no-op hunk hidden, see the No-ops tab"),
+        (2, "▸ 2 no-op hunks hidden, see the No-ops tab"),
+    ] {
+        assert_eq!(hidden_hunks_note(count).to_string(), want, "count {count}");
+    }
 }
 
 #[test]
@@ -242,6 +241,9 @@ fn diff_title_names_the_file_folder_or_group() {
     assert_eq!(title(&app), " Assets · 1 file ");
     state_mut(&mut app).selected = 99;
     assert_eq!(title(&app), "");
+    state_mut(&mut app).groups = None;
+    state_mut(&mut app).selected = 0;
+    assert_eq!(title(&app), " / · 3 files ");
 }
 
 #[test]
@@ -265,7 +267,8 @@ fn search_box_shows_the_text_cursor_and_match_count() {
     state_mut(&mut app).search = "new".to_string();
     assert!(draw_app(&app, 100, 12).text().contains(" /new  1 match "));
     state_mut(&mut app).search.clear();
-    assert!(!draw_app(&app, 100, 12).text().contains(" /"));
+    let text = draw_app(&app, 100, 12).text();
+    assert!(!text.contains(" /new") && !text.contains("match"), "{text}");
 }
 
 #[test]
@@ -291,8 +294,9 @@ fn highlighted_splits_text_around_every_match() {
     assert_eq!(parts, ["", "ab", "", "AB", ""]);
     assert_eq!(spans[1].style.bg, Some(Color::Yellow));
     assert_eq!(spans[0].style, style);
-    assert_eq!(highlighted("abc", "", style).len(), 1);
-    assert_eq!(highlighted("abc", "z", style).len(), 1);
+    for search in ["", "z"] {
+        assert_eq!(highlighted("abc", search, style).len(), 1, "{search:?}");
+    }
 }
 
 #[test]
@@ -305,8 +309,9 @@ fn highlighting_falls_back_to_plain_text_when_lowercase_changes_lengths() {
 
 #[test]
 fn markers_without_a_verdict_are_empty() {
-    assert_eq!(marker(None).to_string(), "");
-    assert_eq!(marker(Some(&Verdict::Real)).to_string(), "");
+    for verdict in [None, Some(Verdict::Real)] {
+        assert_eq!(marker(verdict.as_ref()).to_string(), "", "{verdict:?}");
+    }
 }
 
 #[test]
@@ -329,14 +334,14 @@ fn headers_scroll_sideways_with_the_code() {
 
 #[test]
 fn sideways_scroll_counts_screen_columns() {
-    assert_eq!(scrolled("文件x", 2), "件x");
-    assert_eq!(scrolled("文件x", 4), "x");
-    assert_eq!(
-        scrolled("文件x", 3),
-        "x",
-        "half a wide character is skipped whole"
-    );
-    assert_eq!(scrolled("a\tb", 2), "   b");
+    for (text, columns, want) in [
+        ("文件x", 2, "件x"),
+        ("文件x", 4, "x"),
+        ("文件x", 3, "x"),
+        ("a\tb", 2, "   b"),
+    ] {
+        assert_eq!(scrolled(text, columns), want, "{text:?}, {columns} columns");
+    }
 }
 
 #[test]
@@ -357,7 +362,7 @@ fn a_partly_staged_file_shows_unstaged_then_staged_sections() {
         };
         pr.split_hunks = HashMap::from([("src/b.rs".to_string(), split)]);
     });
-    state_mut(&mut app).selected = 2;
+    state_mut(&mut app).selected = 3;
     assert_eq!(
         diff_texts(&app, 10, 80),
         [

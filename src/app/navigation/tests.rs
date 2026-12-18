@@ -21,6 +21,7 @@ fn selection_follows_the_file_when_rows_change() {
     let jobs = open(&mut app);
     press(&mut app, KeyCode::Char('j'));
     press(&mut app, KeyCode::Char('j'));
+    press(&mut app, KeyCode::Char('j'));
     assert_eq!(review(&app).rows()[review(&app).selected], Row::File(1));
     check(&mut app, &jobs[0], Ok(1.0));
     check(&mut app, &jobs[1], Ok(1.0));
@@ -34,11 +35,12 @@ fn selection_moves_to_the_nearest_row_when_its_file_leaves() {
     let jobs = open(&mut app);
     press(&mut app, KeyCode::Char('j'));
     press(&mut app, KeyCode::Char('j'));
+    press(&mut app, KeyCode::Char('j'));
     review_mut(&mut app).diff_scroll = 3;
     check(&mut app, &jobs[2], Ok(1.0));
     let state = review(&app);
-    assert_eq!(state.selected, 2);
-    assert_eq!(state.rows()[2], Row::File(2));
+    assert_eq!(state.selected, 3);
+    assert_eq!(state.rows()[3], Row::File(2));
     assert_eq!(state.diff_scroll, 0);
 }
 
@@ -51,11 +53,11 @@ fn file_list_movement_is_clamped_and_resets_the_diff_scroll() {
     press(&mut app, KeyCode::Up);
     assert_eq!(review(&app).diff_scroll, 2, "no move, no reset");
     press(&mut app, KeyCode::PageDown);
-    assert_eq!((review(&app).selected, review(&app).diff_scroll), (3, 0));
+    assert_eq!((review(&app).selected, review(&app).diff_scroll), (4, 0));
     press(&mut app, KeyCode::PageUp);
     assert_eq!(review(&app).selected, 0);
     press(&mut app, KeyCode::End);
-    assert_eq!(review(&app).selected, 3);
+    assert_eq!(review(&app).selected, 4);
     press(&mut app, KeyCode::Home);
     assert_eq!(review(&app).selected, 0);
 }
@@ -82,19 +84,29 @@ fn diff_movement_scrolls_within_the_diff() {
 
 #[test]
 fn moved_clamps_to_the_list() {
-    assert_eq!(moved(0, Move::By(-1), 3), 0);
-    assert_eq!(moved(1, Move::By(5), 3), 2);
-    assert_eq!(moved(1, Move::Start, 3), 0);
-    assert_eq!(moved(0, Move::End, 3), 2);
-    assert_eq!(moved(0, Move::By(1), 0), 0);
-    assert_eq!(moved(0, Move::End, 0), 0);
+    let cases = [
+        ("before the start", 0, Move::By(-1), 3, 0),
+        ("past the end", 1, Move::By(5), 3, 2),
+        ("start", 1, Move::Start, 3, 0),
+        ("end", 0, Move::End, 3, 2),
+        ("step in an empty list", 0, Move::By(1), 0, 0),
+        ("end of an empty list", 0, Move::End, 0, 0),
+    ];
+    for (name, current, step, len, want) in cases {
+        assert_eq!(moved(current, step, len), want, "{name}");
+    }
 }
 
 #[test]
 fn next_tab_wraps_both_ways() {
-    assert_eq!(next_tab(Tab::Changes, -1), Tab::NoOps);
-    assert_eq!(next_tab(Tab::NoOps, 1), Tab::Changes);
-    assert_eq!(next_tab(Tab::Unit, 1), Tab::Functional);
+    let cases = [
+        ("previous from the first", Tab::Changes, -1, Tab::NoOps),
+        ("next from the last", Tab::NoOps, 1, Tab::Changes),
+        ("next in the middle", Tab::Unit, 1, Tab::Functional),
+    ];
+    for (name, tab, step, want) in cases {
+        assert_eq!(next_tab(tab, step), want, "{name}");
+    }
 }
 
 #[test]
@@ -104,11 +116,12 @@ fn refresh_resets_the_scroll_when_the_selected_file_is_gone() {
     open(&mut app);
     press(&mut app, KeyCode::Down);
     press(&mut app, KeyCode::Down);
+    press(&mut app, KeyCode::Down);
     review_mut(&mut app).diff_scroll = 1;
     let mut refreshed = sample_pr();
     refreshed.files.remove(1);
     app.handle_message(loaded(&app, Ok(refreshed)));
-    assert_eq!(review(&app).selected, 2);
+    assert_eq!(review(&app).selected, 3);
     assert_eq!(review(&app).diff_scroll, 0);
 }
 
@@ -146,6 +159,7 @@ fn r_refreshes_the_pr_and_keeps_the_view() {
     open(&mut app);
     press(&mut app, KeyCode::Tab);
     press(&mut app, KeyCode::Char('1'));
+    press(&mut app, KeyCode::Down);
     press(&mut app, KeyCode::Down);
     press(&mut app, KeyCode::Down);
     press(&mut app, KeyCode::Char('l'));
@@ -219,12 +233,13 @@ fn refresh_keeps_the_selected_folder_and_collapsed_folders() {
     let dir = TempDir::new();
     let mut app = app(&dir);
     open(&mut app);
+    press(&mut app, KeyCode::Down);
     press(&mut app, KeyCode::Enter);
     let src = Row::Folder {
         group: None,
         path: "src".to_string(),
     };
-    assert_eq!(review(&app).rows(), [src.clone(), Row::File(2)]);
+    assert_eq!(review(&app).rows(), [Row::Root, src.clone(), Row::File(2)]);
     let mut refreshed = sample_pr();
     refreshed.files.insert(
         0,

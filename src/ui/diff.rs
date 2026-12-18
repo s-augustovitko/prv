@@ -4,21 +4,18 @@ use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
+use crate::app::Focus;
 use crate::diff::{FileContent, FileDiff, Hunk, expand_tabs};
 use crate::layout::text_width;
 use crate::review::{DiffLine, ReviewState, Row, Stage};
 use crate::verdict::Verdict;
 
 use super::file_list::group_name;
-use super::{full_width, panel};
+use super::{ReviewView, full_width, panel};
 
-pub(super) fn draw_diff(
-    frame: &mut Frame,
-    area: Rect,
-    state: &ReviewState,
-    focused: bool,
-    searching: bool,
-) {
+pub(super) fn draw_diff(frame: &mut Frame, area: Rect, view: ReviewView) {
+    let state = view.state;
+    let focused = view.focus == Focus::Diff;
     let layout = state.diff_layout();
     let mut block = panel(diff_title(state, &state.selected_files()), focused);
     if !layout.is_empty() {
@@ -26,15 +23,16 @@ pub(super) fn draw_diff(
         let title = format!(" line {position}/{} ", layout.len());
         block = block.title_bottom(Line::from(title).right_aligned());
     }
-    if searching || !state.search.is_empty() {
-        block = block.title_bottom(search_title(state, searching));
+    if view.searching || !state.search.is_empty() {
+        block = block.title_bottom(search_title(state, view.searching));
     }
     let inner = block.inner(area);
     let lines = visible_diff_lines(state, &layout, inner.height as usize, inner.width as usize);
     frame.render_widget(Paragraph::new(lines).block(block), area);
 }
 
-/// The selected file's path, or the selected group's name or folder's path and file count.
+/// The selected file's path, or the selected group's name or folder's path ("/" for the root)
+/// and file count.
 fn diff_title(state: &ReviewState, files: &[usize]) -> String {
     let noun = if files.len() == 1 { "file" } else { "files" };
     match state.rows().get(state.selected) {
@@ -42,6 +40,7 @@ fn diff_title(state: &ReviewState, files: &[usize]) -> String {
         Some(Row::GroupHeading(group)) => {
             format!(" {} · {} {noun} ", group_name(state, *group), files.len())
         }
+        Some(Row::Root) => format!(" / · {} {noun} ", files.len()),
         Some(Row::Folder { path, .. }) => format!(" {path} · {} {noun} ", files.len()),
         None => String::new(),
     }
@@ -215,7 +214,7 @@ fn highlighted(text: &str, search: &str, style: Style) -> Vec<Span<'static>> {
 fn marker(verdict: Option<&Verdict>) -> Line<'static> {
     match verdict {
         Some(Verdict::NoOpWithWarning) => {
-            Line::from("⚠ probably a no-op, but Clef is not sure: give it a look").yellow()
+            Line::from("⚠ probably a no-op, but the check is not sure: give it a look").yellow()
         }
         Some(Verdict::Unchecked(reason)) => Line::from(format!("? unchecked: {reason}")).magenta(),
         Some(Verdict::Checking) => Line::from("… checking").dark_gray(),

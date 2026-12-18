@@ -12,20 +12,27 @@ fn default_thresholds_are_95_and_90_percent() {
 
 #[test]
 fn probability_at_or_above_noop_threshold_is_noop() {
-    assert_eq!(verdict(0.95), Verdict::NoOp);
-    assert_eq!(verdict(1.0), Verdict::NoOp);
+    for probability in [0.95, 1.0] {
+        assert_eq!(verdict(probability), Verdict::NoOp, "{probability}");
+    }
 }
 
 #[test]
 fn probability_between_thresholds_is_noop_with_warning() {
-    assert_eq!(verdict(0.90), Verdict::NoOpWithWarning);
-    assert_eq!(verdict(0.949), Verdict::NoOpWithWarning);
+    for probability in [0.90, 0.949] {
+        assert_eq!(
+            verdict(probability),
+            Verdict::NoOpWithWarning,
+            "{probability}"
+        );
+    }
 }
 
 #[test]
 fn probability_below_warning_threshold_is_real() {
-    assert_eq!(verdict(0.899), Verdict::Real);
-    assert_eq!(verdict(0.0), Verdict::Real);
+    for probability in [0.899, 0.0] {
+        assert_eq!(verdict(probability), Verdict::Real, "{probability}");
+    }
 }
 
 #[test]
@@ -63,21 +70,26 @@ fn probability_outside_zero_to_one_is_unchecked() {
 
 #[test]
 fn only_sure_noops_go_to_the_noops_tab() {
-    assert!(Verdict::NoOp.is_noop());
-    assert!(
-        !Verdict::NoOpWithWarning.is_noop(),
-        "stays with the real changes"
-    );
-    assert!(!Verdict::Real.is_noop());
-    assert!(!Verdict::Checking.is_noop());
-    assert!(!Verdict::Unchecked(String::new()).is_noop());
+    for (verdict, want) in [
+        (Verdict::NoOp, true),
+        (Verdict::NoOpWithWarning, false),
+        (Verdict::Real, false),
+        (Verdict::Checking, false),
+        (Verdict::Unchecked(String::new()), false),
+    ] {
+        assert_eq!(verdict.is_noop(), want, "{verdict:?}");
+    }
 }
 
 #[test]
 fn warned_unchecked_and_checking_verdicts_have_a_marker() {
-    assert!(Verdict::NoOpWithWarning.has_marker());
-    assert!(Verdict::Unchecked(String::new()).has_marker());
-    assert!(Verdict::Checking.has_marker());
-    assert!(!Verdict::NoOp.has_marker());
-    assert!(!Verdict::Real.has_marker());
+    for (verdict, want) in [
+        (Verdict::NoOpWithWarning, true),
+        (Verdict::Unchecked(String::new()), true),
+        (Verdict::Checking, true),
+        (Verdict::NoOp, false),
+        (Verdict::Real, false),
+    ] {
+        assert_eq!(verdict.has_marker(), want, "{verdict:?}");
+    }
 }

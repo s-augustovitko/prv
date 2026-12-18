@@ -4,15 +4,6 @@ use crate::test_support::{http_response, serve_once};
 const TIMEOUT: Duration = Duration::from_secs(5);
 
 #[test]
-fn question_hash_is_stable_and_depends_on_the_question() {
-    assert_eq!(question_hash(), question_hash());
-    assert_eq!(
-        question_hash(),
-        sha256_hex(&[QUESTION_INSTRUCTIONS, NOOP_CRITERION, REAL_CRITERION])
-    );
-}
-
-#[test]
 fn request_body_asks_the_noop_question_about_the_hunk() {
     let body = request_body("clef", "src/a.rs", "@@ -1 +1 @@");
     assert_eq!(body["model"], "clef");
@@ -41,41 +32,40 @@ fn ok_response_without_a_probability_is_unexpected() {
     ] {
         assert_eq!(
             parse_probability(200, body),
-            Err(UNEXPECTED_RESPONSE.to_string())
+            Err(UNEXPECTED_RESPONSE.to_string()),
+            "{body}"
         );
     }
 }
 
 #[test]
 fn known_error_statuses_have_friendly_messages() {
-    assert_eq!(
-        parse_probability(401, ""),
-        Err("Ollama: invalid or missing API key".to_string())
-    );
-    assert_eq!(
-        parse_probability(402, ""),
-        Err("Ollama Cloud: a paid plan or credits are required".to_string())
-    );
-    assert_eq!(
-        parse_probability(404, ""),
-        Err("Ollama: model not found (run `ollama pull clef`)".to_string())
-    );
+    for (status, message) in [
+        (401, "Ollama: invalid or missing API key"),
+        (402, "Ollama Cloud: a paid plan or credits are required"),
+        (404, "Ollama: model not found (run `ollama pull clef`)"),
+    ] {
+        assert_eq!(
+            parse_probability(status, ""),
+            Err(message.to_string()),
+            "status {status}"
+        );
+    }
 }
 
 #[test]
 fn other_statuses_show_the_error_field_or_the_body() {
-    assert_eq!(
-        parse_probability(500, r#"{"error":"boom"}"#),
-        Err("Ollama error 500: boom".to_string())
-    );
-    assert_eq!(
-        parse_probability(503, "overloaded"),
-        Err("Ollama error 503: overloaded".to_string())
-    );
-    assert_eq!(
-        parse_probability(500, r#"{"error":42}"#),
-        Err(r#"Ollama error 500: {"error":42}"#.to_string())
-    );
+    for (status, body, message) in [
+        (500, r#"{"error":"boom"}"#, "Ollama error 500: boom"),
+        (503, "overloaded", "Ollama error 503: overloaded"),
+        (500, r#"{"error":42}"#, r#"Ollama error 500: {"error":42}"#),
+    ] {
+        assert_eq!(
+            parse_probability(status, body),
+            Err(message.to_string()),
+            "status {status}, body {body}"
+        );
+    }
 }
 
 #[test]
@@ -84,7 +74,7 @@ fn client_posts_the_hunk_with_the_api_key() {
         "200 OK",
         r#"{"answers":{"is_noop":{"noul":0.97}}}"#,
     ));
-    let client = ClefClient::new(&format!("{host}/"), "secret", "clef", TIMEOUT);
+    let client = DecisionClient::new(&format!("{host}/"), "secret", "clef", TIMEOUT);
     assert_eq!(client.noop_probability("a.rs", "@@ -1 +1 @@"), Ok(0.97));
     let request = request.recv().unwrap();
     assert!(request.starts_with("POST /v1/systemone "), "{request}");
@@ -103,7 +93,7 @@ fn client_without_api_key_sends_no_authorization() {
         "200 OK",
         r#"{"answers":{"is_noop":{"noul":0.1}}}"#,
     ));
-    let client = ClefClient::new(&host, "", "clef", TIMEOUT);
+    let client = DecisionClient::new(&host, "", "clef", TIMEOUT);
     assert_eq!(client.noop_probability("a.rs", "hunk"), Ok(0.1));
     assert!(
         !request
@@ -117,7 +107,7 @@ fn client_without_api_key_sends_no_authorization() {
 #[test]
 fn client_reports_http_errors() {
     let (host, _request) = serve_once(http_response("401 Unauthorized", ""));
-    let client = ClefClient::new(&host, "bad", "clef", TIMEOUT);
+    let client = DecisionClient::new(&host, "bad", "clef", TIMEOUT);
     assert_eq!(
         client.noop_probability("a.rs", "hunk"),
         Err("Ollama: invalid or missing API key".to_string())
@@ -128,7 +118,7 @@ fn client_reports_http_errors() {
 fn client_reports_an_unreachable_host() {
     // Nothing can listen on port 0, so connecting fails at once.
     let host = "http://127.0.0.1:0".to_string();
-    let client = ClefClient::new(&host, "", "clef", TIMEOUT);
+    let client = DecisionClient::new(&host, "", "clef", TIMEOUT);
     let error = client.noop_probability("a.rs", "hunk").unwrap_err();
     assert!(
         error.starts_with(&format!("Ollama unreachable at {host}: ")),
@@ -141,7 +131,7 @@ fn client_reports_a_cut_off_response() {
     let (host, _request) = serve_once(
         "HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\n{".to_string(),
     );
-    let client = ClefClient::new(&host, "", "clef", TIMEOUT);
+    let client = DecisionClient::new(&host, "", "clef", TIMEOUT);
     let error = client.noop_probability("a.rs", "hunk").unwrap_err();
     assert!(
         error.starts_with("Ollama sent an incomplete response"),

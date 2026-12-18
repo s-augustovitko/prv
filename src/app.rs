@@ -7,12 +7,13 @@ use ratatui::layout::Rect;
 
 use crate::layout::{inside_border, review_areas, screen_areas, window_start};
 
-use crate::config::{Config, Provider};
+use crate::check::CheckProvider;
+use crate::config::Config;
 use crate::github::PullRequest;
 use crate::github::source::{PrArg, PrRef};
 use crate::local::watch::Change;
 use crate::review::{ReviewState, Row};
-use crate::store::{ClefCache, Store};
+use crate::store::{CheckCache, Store};
 use crate::worker::{CheckSlots, WorkerMessage};
 
 mod actions;
@@ -31,7 +32,7 @@ pub use picker::PickerState;
 pub use screen::{Effect, Loading, Screen};
 
 use actions::Busy;
-use checks::{classify, note_cache_use};
+use checks::note_cache_use;
 use groups::saved_groups;
 use navigation::keep_view;
 
@@ -67,7 +68,7 @@ pub struct App {
     /// When and on which list row the last click landed, to tell a double click.
     last_click: Option<(Instant, Row)>,
     pub generation: Arc<AtomicU64>,
-    /// Shared by every batch of Clef checks, to limit how many run at once.
+    /// Shared by every batch of no-op checks, to limit how many run at once.
     check_slots: Arc<CheckSlots>,
     /// The latest PR load asked for; replies to older ones are dropped.
     pr_request: u64,
@@ -79,7 +80,7 @@ pub struct App {
     size: Rect,
     config: Config,
     store: Store,
-    cache: ClefCache,
+    cache: CheckCache,
 }
 
 impl App {
@@ -99,7 +100,7 @@ impl App {
             pending_change: None,
             last_click: None,
             generation: Arc::new(AtomicU64::new(0)),
-            check_slots: Arc::new(CheckSlots::new(config.clef_workers)),
+            check_slots: Arc::new(CheckSlots::new(config.check_workers)),
             pr_request: 0,
             group_request: 0,
             group_request_pr_key: String::new(),
@@ -115,18 +116,20 @@ impl App {
         self.save_cache();
     }
 
-    /// The limit on Clef checks running at once.
+    /// The limit on no-op checks running at once.
     pub fn check_slots(&self) -> &Arc<CheckSlots> {
         &self.check_slots
     }
 
-    /// Which Ollama prv uses, from `OLLAMA_DEFAULT`.
-    pub fn provider(&self) -> Provider {
-        self.config.provider
-    }
-
-    pub fn model(&self) -> &str {
-        &self.config.model
+    /// What checks the hunks, like `local: clef`, `openai: gpt-4o-mini` or `claude`.
+    pub fn check_label(&self) -> String {
+        match &self.config.check {
+            CheckProvider::Decision => {
+                format!("{}: {}", self.config.provider.label(), self.config.model)
+            }
+            CheckProvider::OpenAi(api) => format!("openai: {}", api.model),
+            CheckProvider::Claude { .. } => "claude".to_string(),
+        }
     }
 
     pub fn start(&mut self, arg: Option<PrArg>) -> Vec<Effect> {
@@ -257,7 +260,7 @@ impl App {
         self.store.touch_pr(&pr_key);
         let marks = self.store.load_marks(&pr_key);
         let failed = self.failed_checks(&pr.source);
-        let classified = classify(&self.cache, &self.config, &pr.files, generation, &failed);
+        let classified = self.classify(&pr.files, generation, &failed);
         note_cache_use(&mut self.cache, &classified.cached_keys);
         let mut state = ReviewState::new(pr, classified.verdicts, marks, &self.config.test_folders);
         state.groups = saved_groups(&self.store, &state);

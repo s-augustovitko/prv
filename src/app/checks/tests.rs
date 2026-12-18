@@ -9,7 +9,7 @@ use crate::app::test_helpers::{
 use crate::app::{App, Effect, Loading, Screen};
 use crate::diff::StagedSplit;
 use crate::review::{DiffLine, Row, Stage};
-use crate::store::{CachedCheck, ClefCache, Store, cache_key};
+use crate::store::{CachedCheck, CheckCache, Store, cache_key};
 use crate::test_support::{TempDir, config, file_with_hunks, hunk, pull_request};
 use crate::verdict::Verdict;
 
@@ -49,7 +49,7 @@ fn opening_a_fully_cached_pr_asks_for_nothing() {
 fn cloud_without_api_key_leaves_hunks_unchecked() {
     let dir = TempDir::new();
     let mut app = App::new(
-        config(&[("OLLAMA_DEFAULT", "cloud")]),
+        config(&[("DECISION_DEFAULT", "cloud")]),
         Store::new(dir.path().into()),
         true,
     );
@@ -65,10 +65,76 @@ fn cloud_without_api_key_leaves_hunks_unchecked() {
 #[test]
 fn cloud_with_api_key_checks_hunks() {
     let dir = TempDir::new();
-    let cloud = config(&[("OLLAMA_DEFAULT", "cloud"), ("OLLAMA_API_KEY", "k")]);
+    let cloud = config(&[("DECISION_DEFAULT", "cloud"), ("DECISION_API_KEY", "k")]);
     let mut app = App::new(cloud, Store::new(dir.path().into()), true);
     let effects = app.handle_message(loaded(&app, Ok(sample_pr())));
     assert!(matches!(effects.as_slice(), [Effect::CheckHunks { .. }]));
+}
+
+#[test]
+fn other_check_providers_do_not_need_the_decision_cloud_key() {
+    let dir = TempDir::new();
+    for provider in [
+        &[("CHECK_PROVIDER", "claude")][..],
+        &[
+            ("CHECK_PROVIDER", "openai"),
+            ("CHECK_URL", "http://x/v1"),
+            ("CHECK_MODEL", "m"),
+        ],
+    ] {
+        let mut pairs = vec![("DECISION_DEFAULT", "cloud")];
+        pairs.extend_from_slice(provider);
+        let mut app = App::new(config(&pairs), Store::new(dir.path().into()), true);
+        let effects = app.handle_message(loaded(&app, Ok(sample_pr())));
+        assert!(
+            matches!(effects.as_slice(), [Effect::CheckHunks { .. }]),
+            "{provider:?}: {effects:?}"
+        );
+        assert_eq!(app.status, "", "{provider:?}");
+    }
+}
+
+#[test]
+fn each_check_provider_and_model_has_its_own_cached_answers() {
+    let openai = |model: &'static str| {
+        config(&[
+            ("CHECK_PROVIDER", "openai"),
+            ("CHECK_URL", "http://x/v1"),
+            ("CHECK_MODEL", model),
+        ])
+    };
+    let checkers = [
+        checker(&config(&[])),
+        checker(&config(&[("DECISION_MODEL", "other")])),
+        checker(&config(&[("CHECK_PROVIDER", "claude")])),
+        checker(&openai("a")),
+        checker(&openai("b")),
+    ];
+    for (index, one) in checkers.iter().enumerate() {
+        for other in &checkers[index + 1..] {
+            assert_ne!(one, other);
+        }
+    }
+    assert_eq!(checkers[0].question_hash, decision_question_hash());
+    assert_eq!(checkers[3].host, "http://x/v1");
+    assert_eq!(checkers[3].question_hash, chat_question_hash());
+}
+
+#[test]
+fn answers_cached_for_one_provider_are_not_used_by_another() {
+    let dir = TempDir::new();
+    let mut decision = app(&dir);
+    for job in &open(&mut decision) {
+        check(&mut decision, job, Ok(0.0));
+    }
+    decision.shutdown();
+    let claude = config(&[("CHECK_PROVIDER", "claude")]);
+    let mut app = App::new(claude, Store::new(dir.path().into()), true);
+    let effects = app.handle_message(loaded(&app, Ok(sample_pr())));
+    assert!(
+        matches!(effects.as_slice(), [Effect::CheckHunks { jobs }] if jobs.len() == 4),
+        "{effects:?}"
+    );
 }
 
 #[test]
@@ -205,7 +271,7 @@ fn opening_a_pr_refreshes_its_cached_answers() {
     for job in &open(&mut app) {
         check(&mut app, job, Ok(0.5));
     }
-    let old: ClefCache = app
+    let old: CheckCache = app
         .cache
         .iter()
         .map(|(key, check)| {
@@ -350,7 +416,7 @@ fn shift_r_waits_for_running_checks() {
 fn shift_r_with_nothing_to_retry_says_so() {
     let dir = TempDir::new();
     let mut app = App::new(
-        config(&[("OLLAMA_DEFAULT", "cloud")]),
+        config(&[("DECISION_DEFAULT", "cloud")]),
         Store::new(dir.path().into()),
         true,
     );
@@ -374,7 +440,7 @@ fn shift_r_uses_answers_already_in_the_cache() {
         check(&mut app, job, Ok(0.1));
     }
     let hunk = hunk("@@ -1 +1 @@", &["-a", "+b"]);
-    let key = cache_key(&app.config.host, &app.config.model, "src/a.rs", &hunk);
+    let key = cache_key(&checker(&app.config), "src/a.rs", &hunk);
     let answer = CachedCheck {
         probability: 0.99,
         last_used: 1,

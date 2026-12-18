@@ -36,9 +36,14 @@ impl Setup {
 
     fn execute_all(&self, effects: Vec<Effect>) -> bool {
         let runner: Arc<dyn CommandRunner> = Arc::clone(&self.runner) as Arc<dyn CommandRunner>;
+        let context = EffectContext {
+            config: self.config.clone(),
+            runner,
+            tx: self.tx.clone(),
+        };
         effects
             .into_iter()
-            .all(|effect| execute(effect, &self.app, &self.config, &runner, &self.tx))
+            .all(|effect| execute(effect, &self.app, &context))
     }
 
     fn message(&self) -> WorkerMessage {
@@ -93,12 +98,8 @@ fn group_sends_the_groups() {
     );
 }
 
-#[test]
-fn check_hunks_asks_the_configured_host() {
-    // Nothing can listen on port 0, so connecting fails at once.
-    let host = "http://127.0.0.1:0".to_string();
-    let mut setup = Setup::new(Vec::new());
-    setup.config = test_support::config(&[("OLLAMA_LOCAL_HOST", &host)]);
+/// Checks one hunk of `a.rs` and returns the result.
+fn check_one_hunk(setup: &Setup) -> Result<f64, String> {
     let job = HunkJob {
         generation: 0,
         file_index: 0,
@@ -107,19 +108,54 @@ fn check_hunks_asks_the_configured_host() {
         hunk_text: "@@".to_string(),
         cache_key: "key".to_string(),
     };
-    let effect = Effect::CheckHunks { jobs: vec![job] };
-    assert!(setup.execute_all(vec![effect]));
+    assert!(setup.execute_all(vec![Effect::CheckHunks { jobs: vec![job] }]));
     match setup.message() {
-        WorkerMessage::HunkChecked {
-            result: Err(error), ..
-        } => {
-            assert!(
-                error.starts_with(&format!("Ollama unreachable at {host}")),
-                "{error}"
-            );
-        }
+        WorkerMessage::HunkChecked { result, .. } => result,
         _ => panic!("unexpected message"),
     }
+}
+
+#[test]
+fn check_hunks_asks_the_decision_model_on_the_configured_host() {
+    // Nothing can listen on port 0, so connecting fails at once.
+    let host = "http://127.0.0.1:0".to_string();
+    let mut setup = Setup::new(Vec::new());
+    setup.config = test_support::config(&[("DECISION_LOCAL_HOST", &host)]);
+    let error = check_one_hunk(&setup).unwrap_err();
+    assert!(
+        error.starts_with(&format!("Ollama unreachable at {host}")),
+        "{error}"
+    );
+}
+
+#[test]
+fn check_hunks_asks_the_openai_check_api() {
+    let url = "http://127.0.0.1:0".to_string();
+    let mut setup = Setup::new(Vec::new());
+    setup.config = test_support::config(&[
+        ("CHECK_PROVIDER", "openai"),
+        ("CHECK_URL", &url),
+        ("CHECK_MODEL", "m"),
+    ]);
+    let error = check_one_hunk(&setup).unwrap_err();
+    assert!(
+        error.starts_with(&format!("check API unreachable at {url}")),
+        "{error}"
+    );
+}
+
+#[test]
+fn check_hunks_asks_claude_with_the_check_timeout() {
+    let reply = r#"{"structured_output":{"hunks":[{"hunk":1,"noop_confidence":75}]}}"#;
+    let mut setup = Setup::new(vec![Ok(reply)]);
+    setup.config = test_support::config(&[
+        ("CHECK_PROVIDER", "claude"),
+        ("CHECK_TIMEOUT_SECONDS", "42"),
+    ]);
+    assert_eq!(check_one_hunk(&setup), Ok(0.75));
+    let calls = setup.runner.calls.lock().unwrap();
+    assert_eq!(calls[0].program, "claude");
+    assert_eq!(calls[0].timeout, Some(Duration::from_secs(42)));
 }
 
 #[test]

@@ -24,10 +24,13 @@ fn commit_popup_shows_the_message_with_a_cursor() {
 
 #[test]
 fn commit_popup_counts_one_staged_file_or_none() {
-    let one = render(80, |frame, area| draw_commit_prompt(frame, area, "", 1));
-    assert!(one.contains(" Commit 1 staged file "), "{one}");
-    let none = render(80, |frame, area| draw_commit_prompt(frame, area, "", 0));
-    assert!(none.contains(" Commit 0 staged files "), "{none}");
+    for (count, title) in [
+        (1, " Commit 1 staged file "),
+        (0, " Commit 0 staged files "),
+    ] {
+        let text = render(80, |frame, area| draw_commit_prompt(frame, area, "", count));
+        assert!(text.contains(title), "count {count}: {text}");
+    }
 }
 
 #[test]
@@ -73,6 +76,10 @@ fn popup_is_60_columns_wide_or_the_terminal_width() {
             .lines()
             .find(|row| row.contains('┐'))
             .unwrap_or_default();
-        assert_eq!(top.trim().chars().count(), popup_width);
+        assert_eq!(
+            top.trim().chars().count(),
+            popup_width,
+            "terminal width {terminal_width}"
+        );
     }
 }

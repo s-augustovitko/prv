@@ -1,7 +1,9 @@
 mod app;
 mod category;
-mod clef;
+mod check;
+mod claude;
 mod config;
+mod decision;
 mod diff;
 mod effects;
 mod github;
@@ -9,6 +11,7 @@ mod grouping;
 mod hashing;
 mod layout;
 mod local;
+mod openai;
 mod review;
 mod runner;
 mod store;
@@ -28,7 +31,7 @@ use std::time::{Duration, Instant};
 
 use crate::app::{App, Effect};
 use crate::config::{Config, user_config_dir};
-use crate::effects::execute;
+use crate::effects::{EffectContext, execute};
 use crate::github::actions::gh_installed;
 use crate::github::parse_pr_arg;
 use crate::github::source::PrArg;
@@ -47,6 +50,11 @@ use ratatui::crossterm::execute;
 
 const USAGE: &str = "usage: prv [<pr-url> | <pr-number> | .]";
 const POLL_INTERVAL: Duration = Duration::from_millis(16);
+
+struct Runtime {
+    effects: EffectContext,
+    rx: mpsc::Receiver<WorkerMessage>,
+}
 
 fn parse_args(args: &[String]) -> Result<Option<PrArg>, String> {
     match args {
@@ -74,9 +82,7 @@ fn main() -> ExitCode {
 
     let store = Store::new(dir);
     store.prune(unix_now());
-    let system_runner = Arc::new(
-        SystemRunner::new(COMMAND_TIMEOUT).with_program_timeout("claude", config.grouping_timeout),
-    );
+    let system_runner = Arc::new(SystemRunner::new(COMMAND_TIMEOUT));
     let runner: Arc<dyn CommandRunner> = Arc::<SystemRunner>::clone(&system_runner);
     let mut app = App::new(config.clone(), store, gh_installed(runner.as_ref()));
     if let Err(error) = stop_ctrl_c_while_git_runs() {
@@ -86,12 +92,16 @@ fn main() -> ExitCode {
         app.status = error;
     }
     let (tx, rx) = mpsc::channel();
+    let runtime = Runtime {
+        effects: EffectContext { config, runner, tx },
+        rx,
+    };
     let mut terminal = ratatui::init();
     // Without mouse capture the app still works with keys only.
     let _ = execute!(std::io::stdout(), EnableMouseCapture);
     restore_terminal_on_main_panic(Arc::clone(&system_runner));
     quit_when_the_terminal_closes(Arc::clone(&system_runner));
-    let result = run(&mut terminal, &mut app, &config, &runner, pr_arg, &tx, &rx);
+    let result = run(&mut terminal, &mut app, &runtime, pr_arg);
     system_runner.stop_all();
     app.shutdown();
     let _ = execute!(std::io::stdout(), DisableMouseCapture);
@@ -111,11 +121,8 @@ fn fail(message: &str) -> ExitCode {
 fn run(
     terminal: &mut ratatui::DefaultTerminal,
     app: &mut App,
-    config: &Config,
-    runner: &Arc<dyn CommandRunner>,
+    runtime: &Runtime,
     pr_arg: Option<PrArg>,
-    tx: &Sender<WorkerMessage>,
-    rx: &mpsc::Receiver<WorkerMessage>,
 ) -> std::io::Result<()> {
     let mut effects = app.start(pr_arg);
     let mut dirty = true;
@@ -125,8 +132,8 @@ fn run(
         }
         for effect in effects {
             if let Some((root, action)) = git_for_the_terminal(&effect) {
-                run_git_on_the_terminal(terminal, root, action, tx)?;
-            } else if !execute(effect, app, config, runner, tx) {
+                run_git_on_the_terminal(terminal, root, action, &runtime.effects.tx)?;
+            } else if !execute(effect, app, &runtime.effects) {
                 return Ok(());
             }
         }
@@ -160,7 +167,7 @@ fn run(
                 _ => {}
             }
         }
-        while let Ok(message) = rx.try_recv() {
+        while let Ok(message) = runtime.rx.try_recv() {
             effects.extend(app.handle_message(message));
             dirty = true;
         }

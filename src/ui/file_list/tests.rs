@@ -17,8 +17,8 @@ use crate::verdict::Verdict;
 fn a_scrolled_file_list_starts_at_its_offset() {
     let dir = TempDir::new();
     let mut app = reviewing(&dir);
-    state_mut(&mut app).list_offset = 2;
-    state_mut(&mut app).selected = 3;
+    state_mut(&mut app).list_offset = 3;
+    state_mut(&mut app).selected = 4;
     let text = draw_app(&app, 100, 12).text();
     assert!(!text.contains("[ ] a.rs"), "{text}");
     assert!(text.contains("[ ] logo.png"), "{text}");
@@ -31,9 +31,9 @@ fn file_list_shows_checkboxes_and_badges() {
     state_mut(&mut app).toggle_selected();
     let screenshot = draw_app(&app, 100, 12);
     let text = screenshot.text();
-    assert!(text.contains("│    [x] a.rs"), "{text}");
-    assert!(text.contains("│    [ ] ? b.rs"));
-    assert!(text.contains("│[ ] logo.png"));
+    assert!(text.contains("│        [x] a.rs"), "{text}");
+    assert!(text.contains("│        [ ] ? b.rs"));
+    assert!(text.contains("│    [ ] logo.png"));
     assert_eq!(screenshot.style_of("? b.rs").fg, Some(Color::Magenta));
     assert!(
         screenshot
@@ -48,27 +48,47 @@ fn files_hang_below_their_folder_with_its_review_state() {
     let dir = TempDir::new();
     let mut app = reviewing(&dir);
     let text = draw_app(&app, 100, 12).text();
-    assert!(text.contains("│▼ [ ] src  0/2 "), "{text}");
+    assert!(text.contains("│    ▼ [ ] src  0/2 "), "{text}");
     state_mut(&mut app).toggle_selected();
     let text = draw_app(&app, 100, 12).text();
-    assert!(text.contains("│▼ [~] src  1/2 "), "{text}");
+    assert!(text.contains("│    ▼ [~] src  1/2 "), "{text}");
+    state_mut(&mut app).selected = 1;
+    state_mut(&mut app).toggle_selected();
+    let text = draw_app(&app, 100, 12).text();
+    assert!(text.contains("│    ▼ [x] src  2/2 "), "{text}");
+    assert!(text.contains("│        [x] ? b.rs"), "{text}");
+}
+
+#[test]
+fn the_root_row_shows_the_review_state_of_every_file_of_the_tab() {
+    let dir = TempDir::new();
+    let mut app = reviewing(&dir);
+    let text = draw_app(&app, 100, 12).text();
+    assert!(text.contains("│▼ [ ] /  0/3 "), "{text}");
+    state_mut(&mut app).toggle_selected();
+    let text = draw_app(&app, 100, 12).text();
+    assert!(text.contains("│▼ [~] /  1/3 "), "{text}");
     state_mut(&mut app).selected = 0;
-    state_mut(&mut app).toggle_selected();
+    state_mut(&mut app).toggle_collapsed();
     let text = draw_app(&app, 100, 12).text();
-    assert!(text.contains("│▼ [x] src  2/2 "), "{text}");
-    assert!(text.contains("│    [x] ? b.rs"), "{text}");
+    assert!(text.contains("│▶ [~] /  1/3 "), "{text}");
+    assert!(!text.contains("logo.png"), "{text}");
+    assert!(
+        text.contains(" / · 3 files "),
+        "the diff shows every file: {text}"
+    );
 }
 
 #[test]
 fn collapsed_folders_hide_their_files_and_point_right() {
     let dir = TempDir::new();
     let mut app = reviewing(&dir);
-    state_mut(&mut app).selected = 0;
+    state_mut(&mut app).selected = 1;
     state_mut(&mut app).toggle_collapsed();
     let text = draw_app(&app, 100, 12).text();
-    assert!(text.contains("│▶ [ ] src  0/2 "), "{text}");
+    assert!(text.contains("│    ▶ [ ] src  0/2 "), "{text}");
     assert!(!text.contains("a.rs │"), "{text}");
-    assert!(text.contains("│[ ] logo.png"), "{text}");
+    assert!(text.contains("│    [ ] logo.png"), "{text}");
     assert!(
         text.contains(" src · 2 files "),
         "the diff still shows the folder"
@@ -85,7 +105,7 @@ fn warned_hunks_show_a_badge_and_a_marker_in_their_own_tab() {
     assert!(text.contains("[ ] ⚠ a.rs"), "{text}");
     assert_eq!(screenshot.style_of("⚠ a.rs").fg, Some(Color::Yellow));
     assert!(
-        text.contains("⚠ probably a no-op, but Clef is not sure: give it a look"),
+        text.contains("⚠ probably a no-op, but the check is not sure: give it a look"),
         "{text}"
     );
     assert!(!text.contains("hidden"), "nothing is hidden: {text}");
@@ -107,7 +127,7 @@ fn long_file_names_are_cut_from_the_left() {
     let name = "a_very_long_file_name_for_the_list.rs";
     let state = review_state_with(|pr| pr.files[1].path = name.to_string());
     let rows = draw_app(&app(&dir, Screen::Review(Box::new(state))), 80, 12).rows();
-    let cut = format!("│[ ] ? {}│", cut_left(name, 24));
+    let cut = format!("│    [ ] ? {}│", cut_left(name, 20));
     assert!(cut.contains("…") && cut.ends_with("_list.rs│"), "{cut}");
     assert!(rows.iter().any(|row| row.contains(&cut)), "{rows:#?}");
 }
@@ -166,11 +186,15 @@ fn group_heading_without_a_known_group_has_no_name() {
 
 #[test]
 fn cut_left_keeps_the_end_of_the_text() {
-    assert_eq!(cut_left("abc", 3), "abc");
-    assert_eq!(cut_left("abcdef", 4), "…def");
-    assert_eq!(cut_left("añbc", 3), "…bc");
-    assert_eq!(cut_left("abc", 1), "…");
-    assert_eq!(cut_left("abc", 0), "…");
+    for (text, width, want) in [
+        ("abc", 3, "abc"),
+        ("abcdef", 4, "…def"),
+        ("añbc", 3, "…bc"),
+        ("abc", 1, "…"),
+        ("abc", 0, "…"),
+    ] {
+        assert_eq!(cut_left(text, width), want, "{text:?}, width {width}");
+    }
 }
 
 #[test]
@@ -184,7 +208,7 @@ fn selection_is_bold_inverted_when_focused_and_gray_when_not() {
             .add_modifier
             .contains(Modifier::REVERSED | Modifier::BOLD)
     );
-    let row_end = screenshot.0[(30, 4)].style();
+    let row_end = screenshot.0[(30, 5)].style();
     assert!(
         row_end.add_modifier.contains(Modifier::REVERSED),
         "whole row"
@@ -247,14 +271,14 @@ fn collapsed_groups_hide_their_files_and_point_right() {
 
 #[test]
 fn cut_left_counts_screen_columns() {
-    assert_eq!(cut_left("src/文件.rs", 8), "…文件.rs");
-    assert_eq!(
-        cut_left("文件", 3),
-        "…件",
-        "a wide character that does not fit is dropped"
-    );
-    assert_eq!(cut_left("文件", 2), "…");
-    assert_eq!(cut_left("文件", 4), "文件");
+    for (text, width, want) in [
+        ("src/文件.rs", 8, "…文件.rs"),
+        ("文件", 3, "…件"),
+        ("文件", 2, "…"),
+        ("文件", 4, "文件"),
+    ] {
+        assert_eq!(cut_left(text, width), want, "{text:?}, width {width}");
+    }
 }
 
 #[test]
@@ -264,8 +288,8 @@ fn long_folder_names_are_cut_so_the_count_still_fits() {
     let state = review_state_with(|pr| pr.files[1].path = path.to_string());
     let rows = draw_app(&app(&dir, Screen::Review(Box::new(state))), 80, 12).rows();
     let folder = format!(
-        "│▼ [ ] {}  0/1│",
-        cut_left("a/very/long/directory/name/src", 19)
+        "│    ▼ [ ] {}  0/1│",
+        cut_left("a/very/long/directory/name/src", 15)
     );
     assert!(
         folder.contains("…") && folder.contains("name/src  0/1"),
@@ -304,8 +328,11 @@ fn a_merged_folder_points_right_when_a_folder_it_stands_for_is_collapsed() {
         path: "src".to_string(),
     });
     let text = draw_app(&app(&dir, Screen::Review(Box::new(state))), 100, 12).text();
-    assert!(text.contains("│▶ [ ] src/app  0/2 "), "{text}");
-    assert!(!text.contains("│    [ ] a.rs"), "the list hides it: {text}");
+    assert!(text.contains("│    ▶ [ ] src/app  0/2 "), "{text}");
+    assert!(
+        !text.contains("│        [ ] a.rs"),
+        "the list hides it: {text}"
+    );
 }
 
 #[test]
@@ -315,10 +342,10 @@ fn local_files_show_staged_partly_staged_and_unstaged_checkboxes() {
         pr.partly_staged = HashSet::from(["logo.png".to_string()]);
     });
     let text = draw_app(&app, 100, 12).text();
-    assert!(text.contains("│    [x] a.rs"), "{text}");
-    assert!(text.contains("│    [ ] ? b.rs"), "{text}");
-    assert!(text.contains("│[~] logo.png"), "{text}");
-    assert!(text.contains("│▼ [~] src  1/2 "), "{text}");
+    assert!(text.contains("│        [x] a.rs"), "{text}");
+    assert!(text.contains("│        [ ] ? b.rs"), "{text}");
+    assert!(text.contains("│    [~] logo.png"), "{text}");
+    assert!(text.contains("│    ▼ [~] src  1/2 "), "{text}");
 }
 
 #[test]
@@ -354,7 +381,7 @@ fn reviewed_pr_files_and_folders_are_green() {
     let dir = TempDir::new();
     let mut app = reviewing(&dir);
     state_mut(&mut app).toggle_selected();
-    state_mut(&mut app).selected = 0;
+    state_mut(&mut app).selected = 1;
     state_mut(&mut app).toggle_selected();
     let screenshot = draw_app(&app, 100, 12);
     assert_eq!(screenshot.style_of("[x] src").fg, Some(Color::Green));
@@ -370,8 +397,8 @@ fn a_conflicted_file_shows_a_red_mark_instead_of_the_unchecked_one() {
     });
     let screenshot = draw_app(&app, 100, 12);
     let text = screenshot.text();
-    assert!(text.contains("│    [ ] ! b.rs"), "{text}");
-    assert!(text.contains("│[ ] ! logo.png"), "{text}");
+    assert!(text.contains("│        [ ] ! b.rs"), "{text}");
+    assert!(text.contains("│    [ ] ! logo.png"), "{text}");
     assert!(!text.contains("? b.rs"), "{text}");
     assert_eq!(screenshot.style_of("! b.rs").fg, Some(Color::Red));
 }

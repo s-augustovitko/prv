@@ -21,11 +21,11 @@ impl ReviewState {
             .map_or_else(Vec::new, |row| self.in_list_order(&self.row_files(row)))
     }
 
-    /// Whether a group or folder is selected, so the diff starts each file with a separator line.
+    /// Whether the root, a group or a folder is selected, so the diff starts each file with a separator line.
     fn group_or_folder_selected(&self) -> bool {
         matches!(
             self.rows().get(self.selected),
-            Some(Row::GroupHeading(_) | Row::Folder { .. })
+            Some(Row::Root | Row::GroupHeading(_) | Row::Folder { .. })
         )
     }
 

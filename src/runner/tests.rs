@@ -52,15 +52,22 @@ fn a_program_running_too_long_is_killed() {
 }
 
 #[test]
-fn a_program_with_its_own_timeout_uses_it_instead_of_the_runners() {
-    let runner = SystemRunner::new(Duration::from_secs(10))
-        .with_program_timeout("sleep", Duration::from_millis(100));
-    let error = runner.run("sleep", &["5"], None).unwrap_err();
+fn a_run_with_its_own_timeout_uses_it_instead_of_the_runners() {
+    let runner = SystemRunner::new(Duration::from_secs(10));
+    let short = Duration::from_millis(100);
+    let error = runner
+        .run_with_timeout("sleep", &["5"], None, short)
+        .unwrap_err();
     assert_eq!(error, "`sleep` did not finish within 100ms");
+    assert_eq!(
+        runner.run_with_timeout("cat", &[], Some("in"), Duration::from_secs(5)),
+        Ok("in".to_string()),
+        "stdin is passed on"
+    );
     assert_eq!(
         runner.run("sh", &["-c", "sleep 0.2; echo done"], None),
         Ok("done\n".to_string()),
-        "other programs keep the runner's timeout"
+        "other runs keep the runner's timeout"
     );
 }
 

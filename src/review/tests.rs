@@ -14,7 +14,7 @@ fn tabs_have_titles_and_mark_kinds() {
     );
     assert_eq!(MarkKind::for_tab(Tab::NoOps), MarkKind::NoOp);
     for tab in &Tab::ALL[..4] {
-        assert_eq!(MarkKind::for_tab(*tab), MarkKind::Real);
+        assert_eq!(MarkKind::for_tab(*tab), MarkKind::Real, "{tab:?}");
     }
 }
 
@@ -30,22 +30,27 @@ fn new_state_starts_on_changes_at_the_top() {
 #[test]
 fn files_go_to_their_category_tab_and_noop_hunks_to_noops() {
     let state = state();
-    assert_eq!(state.files_in_tab(Tab::Changes), [CODE, BINARY]);
-    assert_eq!(state.files_in_tab(Tab::Unit), [UNIT]);
-    assert_eq!(state.files_in_tab(Tab::Functional), [FUNCTIONAL]);
-    assert_eq!(state.files_in_tab(Tab::Blackbox), [BLACKBOX]);
-    assert_eq!(state.files_in_tab(Tab::NoOps), [CODE, FORMATTING]);
+    for (tab, want) in [
+        (Tab::Changes, vec![CODE, BINARY]),
+        (Tab::Unit, vec![UNIT]),
+        (Tab::Functional, vec![FUNCTIONAL]),
+        (Tab::Blackbox, vec![BLACKBOX]),
+        (Tab::NoOps, vec![CODE, FORMATTING]),
+    ] {
+        assert_eq!(state.files_in_tab(tab), want, "{tab:?}");
+    }
 }
 
 #[test]
 fn hunks_are_split_between_real_and_noop() {
     let state = state();
-    assert_eq!(state.hunks_in_tab(CODE, Tab::Changes), [0]);
-    assert_eq!(state.hunks_in_tab(CODE, Tab::NoOps), [1]);
-    assert_eq!(
-        state.hunks_in_tab(BINARY, Tab::Changes),
-        Vec::<usize>::new()
-    );
+    for (file, tab, want) in [
+        (CODE, Tab::Changes, vec![0]),
+        (CODE, Tab::NoOps, vec![1]),
+        (BINARY, Tab::Changes, Vec::new()),
+    ] {
+        assert_eq!(state.hunks_in_tab(file, tab), want, "file {file}, {tab:?}");
+    }
 }
 
 #[test]
@@ -97,9 +102,17 @@ fn checking_progress_counts_finished_hunks() {
 #[test]
 fn verdict_is_none_out_of_range() {
     let state = state();
-    assert_eq!(state.verdict(CODE, 1), Some(&Verdict::NoOp));
-    assert_eq!(state.verdict(CODE, 9), None);
-    assert_eq!(state.verdict(99, 0), None);
+    for (file, hunk, want) in [
+        (CODE, 1, Some(Verdict::NoOp)),
+        (CODE, 9, None),
+        (99, 0, None),
+    ] {
+        assert_eq!(
+            state.verdict(file, hunk).cloned(),
+            want,
+            "file {file}, hunk {hunk}"
+        );
+    }
 }
 
 #[test]

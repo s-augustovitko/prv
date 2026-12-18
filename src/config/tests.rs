@@ -3,6 +3,7 @@ use std::time::Duration;
 use std::os::unix::fs::PermissionsExt;
 
 use super::*;
+use crate::openai::OpenAiConfig;
 use crate::test_support::{TempDir, strings, vars};
 
 /// Writes `yaml` as the private `config.yaml` of the user config folder `dir`.
@@ -23,7 +24,7 @@ fn missing_vars_use_defaults() {
     let config = Config::from_vars(|_| None).unwrap();
     assert_eq!(config.provider, Provider::Local);
     assert_eq!(config.host, DEFAULT_LOCAL_HOST);
-    let cloud = Config::from_vars(vars(&[("OLLAMA_DEFAULT", "cloud")])).unwrap();
+    let cloud = Config::from_vars(vars(&[("DECISION_DEFAULT", "cloud")])).unwrap();
     assert_eq!(cloud.host, DEFAULT_CLOUD_HOST);
     assert_eq!(config.api_key, "");
     assert_eq!(config.model, DEFAULT_MODEL);
@@ -32,7 +33,7 @@ fn missing_vars_use_defaults() {
 #[test]
 fn blank_vars_count_as_missing() {
     let config =
-        Config::from_vars(vars(&[("OLLAMA_MODEL", "  "), ("OLLAMA_DEFAULT", "")])).unwrap();
+        Config::from_vars(vars(&[("DECISION_MODEL", "  "), ("DECISION_DEFAULT", "")])).unwrap();
     assert_eq!(config.model, DEFAULT_MODEL);
     assert_eq!(config.provider, Provider::Local);
 }
@@ -40,15 +41,15 @@ fn blank_vars_count_as_missing() {
 #[test]
 fn values_are_trimmed_and_hosts_lose_trailing_slashes() {
     let pairs = [
-        ("OLLAMA_LOCAL_HOST", " http://x:1// "),
-        ("OLLAMA_CLOUD_HOST", "https://cloud/"),
-        ("OLLAMA_API_KEY", " key "),
-        ("OLLAMA_MODEL", " m "),
+        ("DECISION_LOCAL_HOST", " http://x:1// "),
+        ("DECISION_CLOUD_HOST", "https://cloud/"),
+        ("DECISION_API_KEY", " key "),
+        ("DECISION_MODEL", " m "),
     ];
     let config = Config::from_vars(vars(&pairs)).unwrap();
     assert_eq!(config.host, "http://x:1");
     let cloud = Config::from_vars(vars(
-        &[pairs.as_slice(), &[("OLLAMA_DEFAULT", "cloud")]].concat(),
+        &[pairs.as_slice(), &[("DECISION_DEFAULT", "cloud")]].concat(),
     ))
     .unwrap();
     assert_eq!(cloud.host, "https://cloud");
@@ -58,28 +59,28 @@ fn values_are_trimmed_and_hosts_lose_trailing_slashes() {
 
 #[test]
 fn provider_is_case_insensitive() {
-    let cloud = Config::from_vars(vars(&[("OLLAMA_DEFAULT", " Cloud ")])).unwrap();
-    let local = Config::from_vars(vars(&[("OLLAMA_DEFAULT", "LOCAL")])).unwrap();
+    let cloud = Config::from_vars(vars(&[("DECISION_DEFAULT", " Cloud ")])).unwrap();
+    let local = Config::from_vars(vars(&[("DECISION_DEFAULT", "LOCAL")])).unwrap();
     assert_eq!(cloud.provider, Provider::Cloud);
     assert_eq!(local.provider, Provider::Local);
 }
 
 #[test]
 fn unknown_provider_is_an_error() {
-    let error = Config::from_vars(vars(&[("OLLAMA_DEFAULT", "remote")])).unwrap_err();
+    let error = Config::from_vars(vars(&[("DECISION_DEFAULT", "remote")])).unwrap_err();
     assert_eq!(
         error,
-        "ollama.default (OLLAMA_DEFAULT) must be local or cloud, got \"remote\""
+        "decision.default (DECISION_DEFAULT) must be local or cloud, got \"remote\""
     );
 }
 
 #[test]
 fn only_the_cloud_gets_the_api_key() {
-    let local = Config::from_vars(vars(&[("OLLAMA_API_KEY", "secret")])).unwrap();
+    let local = Config::from_vars(vars(&[("DECISION_API_KEY", "secret")])).unwrap();
     assert_eq!(local.api_key, "");
     let cloud = Config::from_vars(vars(&[
-        ("OLLAMA_API_KEY", "secret"),
-        ("OLLAMA_DEFAULT", "cloud"),
+        ("DECISION_API_KEY", "secret"),
+        ("DECISION_DEFAULT", "cloud"),
     ]))
     .unwrap();
     assert_eq!(cloud.api_key, "secret");
@@ -103,9 +104,9 @@ fn env_wins_over_the_user_file() {
     let dir = TempDir::new();
     write_config(
         &dir,
-        "ollama:\n  model: user\n  api_key: user-key\n  default: cloud\n",
+        "decision:\n  model: user\n  api_key: user-key\n  default: cloud\n",
     );
-    let config = Config::load(vars(&[("OLLAMA_MODEL", "env")]), Some(dir.path())).unwrap();
+    let config = Config::load(vars(&[("DECISION_MODEL", "env")]), Some(dir.path())).unwrap();
     assert_eq!(config.model, "env");
     assert_eq!(config.api_key, "user-key");
     assert_eq!(config.provider, Provider::Cloud);
@@ -125,8 +126,8 @@ fn a_missing_user_file_or_folder_is_ignored() {
 #[test]
 fn an_old_env_file_stops_the_app_and_says_where_its_settings_go() {
     let dir = TempDir::new();
-    std::fs::write(dir.path().join(".env"), "OLLAMA_MODEL=m\n").unwrap();
-    write_config(&dir, "ollama:\n  model: m\n");
+    std::fs::write(dir.path().join(".env"), "DECISION_MODEL=m\n").unwrap();
+    write_config(&dir, "decision:\n  model: m\n");
     let error = Config::load(|_| None, Some(dir.path())).unwrap_err();
     assert_eq!(
         error,
@@ -136,6 +137,45 @@ fn an_old_env_file_stops_the_app_and_says_where_its_settings_go() {
             dir.path().join("config.yaml").display()
         )
     );
+}
+
+#[test]
+fn an_old_environment_variable_stops_the_app_and_names_its_new_name() {
+    let cases = [
+        ("OLLAMA_DEFAULT", "DECISION_DEFAULT"),
+        ("OLLAMA_LOCAL_HOST", "DECISION_LOCAL_HOST"),
+        ("OLLAMA_CLOUD_HOST", "DECISION_CLOUD_HOST"),
+        ("OLLAMA_MODEL", "DECISION_MODEL"),
+        ("CLEF_WORKERS", "CHECK_WORKERS"),
+        ("CLEF_TIMEOUT_SECONDS", "CHECK_TIMEOUT_SECONDS"),
+    ];
+    for (old_name, new_name) in cases {
+        let error = Config::load(vars(&[(old_name, "secret-value")]), None).unwrap_err();
+        assert_eq!(
+            error,
+            format!("{old_name} is no longer read: rename it to {new_name}"),
+            "{old_name}"
+        );
+    }
+}
+
+#[test]
+fn blank_old_variables_and_ollamas_own_variables_do_not_stop_the_app() {
+    let cases = [
+        ("OLLAMA_DEFAULT", " "),
+        ("OLLAMA_CONTEXT_LENGTH", "65536"),
+        ("OLLAMA_API_KEY", "ollama-cli-key"),
+    ];
+    for (name, value) in cases {
+        let config = Config::load(vars(&[(name, value)]), None);
+        assert!(config.is_ok(), "{name}={value:?}: {config:?}");
+    }
+    let cloud = vars(&[
+        ("DECISION_DEFAULT", "cloud"),
+        ("OLLAMA_API_KEY", "ollama-cli-key"),
+    ]);
+    let config = Config::load(cloud, None).unwrap();
+    assert_eq!(config.api_key, "", "Ollama's key is not sent by prv");
 }
 
 #[test]
@@ -153,18 +193,18 @@ fn an_unreadable_user_file_is_an_error() {
 #[test]
 fn invalid_value_in_a_file_is_an_error_naming_its_key() {
     let dir = TempDir::new();
-    write_config(&dir, "ollama:\n  default: sideways\n");
+    write_config(&dir, "decision:\n  default: sideways\n");
     assert_eq!(
         Config::load(|_| None, Some(dir.path())).unwrap_err(),
-        "ollama.default (OLLAMA_DEFAULT) must be local or cloud, got \"sideways\""
+        "decision.default (DECISION_DEFAULT) must be local or cloud, got \"sideways\""
     );
 }
 
 #[test]
 fn debug_output_hides_the_api_key() {
     let config = Config::from_vars(vars(&[
-        ("OLLAMA_API_KEY", "secret"),
-        ("OLLAMA_DEFAULT", "cloud"),
+        ("DECISION_API_KEY", "secret"),
+        ("DECISION_DEFAULT", "cloud"),
     ]))
     .unwrap();
     let shown = format!("{config:?}");
@@ -255,17 +295,27 @@ fn percentages_in_messages_are_rounded() {
 #[test]
 fn a_blank_environment_variable_falls_back_to_the_user_file() {
     let dir = TempDir::new();
-    write_config(&dir, "ollama:\n  api_key: from-file\n  default: cloud\n");
-    let config = Config::load(vars(&[("OLLAMA_API_KEY", "  ")]), Some(dir.path())).unwrap();
+    write_config(&dir, "decision:\n  api_key: from-file\n  default: cloud\n");
+    let config = Config::load(vars(&[("DECISION_API_KEY", "  ")]), Some(dir.path())).unwrap();
     assert_eq!(config.api_key, "from-file");
 }
 
 #[test]
-fn grouping_uses_claude_by_default() {
+fn grouping_uses_claude_with_the_grouping_timeout_by_default() {
+    let claude = GroupingProvider::Claude {
+        timeout: DEFAULT_TIMEOUT,
+    };
     let config = Config::from_vars(|_| None).unwrap();
-    assert_eq!(config.grouping, GroupingProvider::Claude);
+    assert_eq!(config.grouping, claude);
     let config = Config::from_vars(vars(&[("GROUPING_PROVIDER", "Claude")])).unwrap();
-    assert_eq!(config.grouping, GroupingProvider::Claude);
+    assert_eq!(config.grouping, claude);
+    let config = Config::from_vars(vars(&[("GROUPING_TIMEOUT_SECONDS", "30")])).unwrap();
+    assert_eq!(
+        config.grouping,
+        GroupingProvider::Claude {
+            timeout: Duration::from_secs(30)
+        }
+    );
 }
 
 #[test]
@@ -278,12 +328,12 @@ fn an_openai_grouping_provider_needs_a_url_and_a_model() {
     .unwrap();
     assert_eq!(
         config.grouping,
-        GroupingProvider::OpenAi {
+        GroupingProvider::OpenAi(OpenAiConfig {
             url: "http://localhost:11434/v1".to_string(),
             api_key: String::new(),
             model: "llama3".to_string(),
             timeout: DEFAULT_TIMEOUT,
-        }
+        })
     );
     let missing_url = vars(&[("GROUPING_PROVIDER", "openai"), ("GROUPING_MODEL", "m")]);
     assert_eq!(
@@ -309,6 +359,87 @@ fn an_unknown_grouping_provider_is_an_error() {
         error,
         "grouping.provider (GROUPING_PROVIDER) must be claude or openai, got \"gemini\""
     );
+}
+
+#[test]
+fn checks_use_the_decision_model_by_default() {
+    for pairs in [&[][..], &[("CHECK_PROVIDER", "Decision")]] {
+        let config = Config::from_vars(vars(pairs)).unwrap();
+        assert_eq!(config.check, CheckProvider::Decision, "{pairs:?}");
+    }
+}
+
+#[test]
+fn claude_checks_get_the_check_timeout() {
+    let config = Config::from_vars(vars(&[
+        ("CHECK_PROVIDER", "claude"),
+        ("CHECK_TIMEOUT_SECONDS", "45"),
+    ]))
+    .unwrap();
+    assert_eq!(
+        config.check,
+        CheckProvider::Claude {
+            timeout: Duration::from_secs(45)
+        }
+    );
+}
+
+#[test]
+fn an_openai_check_provider_needs_a_url_and_a_model() {
+    let config = Config::from_vars(vars(&[
+        ("CHECK_PROVIDER", "OpenAI"),
+        ("CHECK_URL", "https://openrouter.ai/api/v1/"),
+        ("CHECK_MODEL", "deepseek/deepseek-v4"),
+        ("CHECK_API_KEY", "check-secret"),
+        ("CHECK_TIMEOUT_SECONDS", "60"),
+    ]))
+    .unwrap();
+    assert_eq!(
+        config.check,
+        CheckProvider::OpenAi(OpenAiConfig {
+            url: "https://openrouter.ai/api/v1".to_string(),
+            api_key: "check-secret".to_string(),
+            model: "deepseek/deepseek-v4".to_string(),
+            timeout: Duration::from_secs(60),
+        })
+    );
+    assert!(!format!("{config:?}").contains("check-secret"));
+    let missing_url = vars(&[("CHECK_PROVIDER", "openai"), ("CHECK_MODEL", "m")]);
+    assert_eq!(
+        Config::from_vars(missing_url).unwrap_err(),
+        "check.url (CHECK_URL) is required when check.provider (CHECK_PROVIDER) is openai"
+    );
+    let missing_model = vars(&[("CHECK_PROVIDER", "openai"), ("CHECK_URL", "http://x")]);
+    assert_eq!(
+        Config::from_vars(missing_model).unwrap_err(),
+        "check.model (CHECK_MODEL) is required when check.provider (CHECK_PROVIDER) is openai"
+    );
+}
+
+#[test]
+fn an_unknown_check_provider_is_an_error() {
+    for value in ["clef", "ollama", "gemini"] {
+        let error = Config::from_vars(vars(&[("CHECK_PROVIDER", value)])).unwrap_err();
+        assert_eq!(
+            error,
+            format!(
+                "check.provider (CHECK_PROVIDER) must be decision, openai or claude, got {value:?}"
+            )
+        );
+    }
+}
+
+#[test]
+fn check_and_grouping_providers_are_chosen_on_their_own() {
+    let config = Config::from_vars(vars(&[
+        ("CHECK_PROVIDER", "claude"),
+        ("GROUPING_PROVIDER", "openai"),
+        ("GROUPING_URL", "http://x"),
+        ("GROUPING_MODEL", "m"),
+    ]))
+    .unwrap();
+    assert!(matches!(config.check, CheckProvider::Claude { .. }));
+    assert!(matches!(config.grouping, GroupingProvider::OpenAi(_)));
 }
 
 #[test]
@@ -365,8 +496,9 @@ fn limits_that_are_not_whole_numbers_above_0_are_errors() {
         "MAX_UNTRACKED_TOTAL_BYTES",
         "GROUPING_MAX_FILES",
         "GROUPING_MAX_CHARS",
-        "CLEF_WORKERS",
-        "CLEF_TIMEOUT_SECONDS",
+        "CHECK_WORKERS",
+        "CHECK_BATCH_SIZE",
+        "CHECK_TIMEOUT_SECONDS",
         "GROUPING_TIMEOUT_SECONDS",
     ];
     for key in keys {
@@ -386,23 +518,23 @@ fn limits_that_are_not_whole_numbers_above_0_are_errors() {
 #[test]
 fn workers_timeouts_and_test_folders_default_when_missing() {
     let config = Config::from_vars(|_| None).unwrap();
-    assert_eq!(config.clef_workers, 4);
-    assert_eq!(config.clef_timeout, Duration::from_secs(180));
-    assert_eq!(config.grouping_timeout, Duration::from_secs(180));
+    assert_eq!(config.check_workers, 4);
+    assert_eq!(config.check_batch_size, 10);
+    assert_eq!(config.check_timeout, Duration::from_secs(180));
     assert_eq!(config.test_folders, TestFolders::default());
 }
 
 #[test]
 fn workers_and_timeouts_are_read_from_the_vars() {
     let config = Config::from_vars(vars(&[
-        ("CLEF_WORKERS", "1"),
-        ("CLEF_TIMEOUT_SECONDS", " 600 "),
-        ("GROUPING_TIMEOUT_SECONDS", "900"),
+        ("CHECK_WORKERS", "1"),
+        ("CHECK_BATCH_SIZE", "1"),
+        ("CHECK_TIMEOUT_SECONDS", " 600 "),
     ]))
     .unwrap();
-    assert_eq!(config.clef_workers, 1);
-    assert_eq!(config.clef_timeout, Duration::from_secs(600));
-    assert_eq!(config.grouping_timeout, Duration::from_secs(900));
+    assert_eq!(config.check_workers, 1);
+    assert_eq!(config.check_batch_size, 1);
+    assert_eq!(config.check_timeout, Duration::from_secs(600));
 }
 
 #[test]
@@ -414,10 +546,10 @@ fn the_openai_grouping_provider_gets_the_grouping_timeout() {
         ("GROUPING_TIMEOUT_SECONDS", "30"),
     ]))
     .unwrap();
-    let GroupingProvider::OpenAi { timeout, .. } = config.grouping else {
+    let GroupingProvider::OpenAi(openai) = config.grouping else {
         panic!("not openai: {:?}", config.grouping);
     };
-    assert_eq!(timeout, Duration::from_secs(30));
+    assert_eq!(openai.timeout, Duration::from_secs(30));
 }
 
 #[test]
@@ -470,7 +602,7 @@ fn test_folder_lists_without_names_or_with_paths_are_errors() {
 
 #[test]
 fn timeouts_over_a_day_are_errors() {
-    for key in ["CLEF_TIMEOUT_SECONDS", "GROUPING_TIMEOUT_SECONDS"] {
+    for key in ["CHECK_TIMEOUT_SECONDS", "GROUPING_TIMEOUT_SECONDS"] {
         for value in ["86401", "18446744073709551615"] {
             let error = Config::from_vars(vars(&[(key, value)])).unwrap_err();
             assert_eq!(

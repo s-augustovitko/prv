@@ -10,6 +10,7 @@ use crate::verdict::Verdict;
 #[test]
 fn marks_survive_verdict_changes() {
     let mut state = state();
+    state.selected = 2;
     state.toggle_selected();
     state.verdicts[CODE] = vec![Verdict::Checking, Verdict::Checking];
     assert!(state.is_reviewed(CODE, MarkKind::Real), "still checking");
@@ -24,7 +25,7 @@ fn marks_survive_verdict_changes() {
 #[test]
 fn marks_ignore_line_numbers_but_not_content() {
     let mut state = state();
-    state.selected = 0;
+    state.selected = 2;
     state.tab = Tab::Unit;
     state.toggle_selected();
     let moved = state_with(|pr| {
@@ -33,10 +34,10 @@ fn marks_ignore_line_numbers_but_not_content() {
     let changed = state_with(|pr| {
         pr.files[UNIT].content = FileContent::Hunks(vec![hunk("@@ -1 +1 @@", &["+u"])]);
     });
-    for (other, reviewed) in [(moved, true), (changed, false)] {
+    for (name, other, reviewed) in [("moved", moved, true), ("changed", changed, false)] {
         let mut other = other;
         other.marks.clone_from(&state.marks);
-        assert_eq!(other.is_reviewed(UNIT, MarkKind::Real), reviewed);
+        assert_eq!(other.is_reviewed(UNIT, MarkKind::Real), reviewed, "{name}");
     }
 }
 
@@ -56,6 +57,7 @@ fn marks_tell_files_with_and_without_a_text_diff_apart() {
 #[test]
 fn toggling_a_file_marks_and_unmarks_it() {
     let mut state = state();
+    state.selected = 2;
     assert!(!state.is_reviewed(CODE, MarkKind::Real));
     state.toggle_selected();
     assert!(state.is_reviewed(CODE, MarkKind::Real));
@@ -69,6 +71,7 @@ fn toggling_a_file_marks_and_unmarks_it() {
 fn toggling_in_noops_marks_the_noop_side() {
     let mut state = state();
     state.tab = Tab::NoOps;
+    state.selected = 2;
     state.toggle_selected();
     assert!(state.is_reviewed(CODE, MarkKind::NoOp));
     assert!(!state.is_reviewed(CODE, MarkKind::Real));
@@ -77,6 +80,7 @@ fn toggling_in_noops_marks_the_noop_side() {
 #[test]
 fn a_mark_goes_stale_when_the_file_changes() {
     let mut state = state();
+    state.selected = 2;
     state.toggle_selected();
     let mut changed = state_with(|pr| {
         pr.files[CODE].content = FileContent::Hunks(vec![hunk("@@ -1 +1 @@", &["+c"])]);
@@ -102,6 +106,21 @@ fn toggling_a_group_marks_every_file_then_unmarks_them() {
 }
 
 #[test]
+fn toggling_the_root_marks_every_file_of_the_tab() {
+    let mut state = state();
+    state.toggle_selected();
+    assert!(state.is_reviewed(CODE, MarkKind::Real));
+    assert!(state.is_reviewed(BINARY, MarkKind::Real));
+    assert_eq!(state.review_progress(&Row::Root), ReviewProgress::Reviewed);
+    state.toggle_selected();
+    assert!(!state.is_reviewed(CODE, MarkKind::Real));
+    assert_eq!(
+        state.review_progress(&Row::Root),
+        ReviewProgress::Unreviewed
+    );
+}
+
+#[test]
 fn toggling_with_nothing_selected_does_nothing() {
     let mut state = state();
     state.selected = 99;
@@ -113,6 +132,7 @@ fn toggling_with_nothing_selected_does_nothing() {
 fn tab_counts_reviewed_and_total_files() {
     let mut state = state();
     assert_eq!(state.tab_counts(Tab::Changes), (0, 2));
+    state.selected = 2;
     state.toggle_selected();
     assert_eq!(state.tab_counts(Tab::Changes), (1, 2));
     assert_eq!(state.tab_counts(Tab::NoOps), (0, 2));
@@ -121,15 +141,22 @@ fn tab_counts_reviewed_and_total_files() {
 #[test]
 fn a_mark_goes_stale_when_a_binary_or_renamed_file_changes() {
     let mut state = state();
-    state.selected = 1;
+    state.selected = 3;
     state.toggle_selected();
+    assert!(state.is_reviewed(BINARY, MarkKind::Real));
     let changed = [
-        state_with(|pr| pr.files[BINARY].content_id = Some("new blob".to_string())),
-        state_with(|pr| pr.files[BINARY].old_path = Some("old.png".to_string())),
+        (
+            "content ID",
+            state_with(|pr| pr.files[BINARY].content_id = Some("new blob".to_string())),
+        ),
+        (
+            "old path",
+            state_with(|pr| pr.files[BINARY].old_path = Some("old.png".to_string())),
+        ),
     ];
-    for mut other in changed {
+    for (name, mut other) in changed {
         other.marks.clone_from(&state.marks);
-        assert!(!other.is_reviewed(BINARY, MarkKind::Real));
+        assert!(!other.is_reviewed(BINARY, MarkKind::Real), "{name}");
     }
 }
 
@@ -144,12 +171,16 @@ fn an_unread_file_has_its_own_mark() {
 #[test]
 fn local_changes_are_reviewed_when_fully_staged() {
     let mut state = state_with(|pr| pr.staged = Some(HashSet::from(["src/a.rs".to_string()])));
+    state.selected = 2;
     state.toggle_selected();
     state.selected = UNIT;
     state.toggle_selected();
     for kind in [MarkKind::Real, MarkKind::NoOp] {
-        assert!(state.is_reviewed(CODE, kind));
-        assert!(!state.is_reviewed(UNIT, kind), "marks do not count");
+        assert!(state.is_reviewed(CODE, kind), "CODE, {kind:?}");
+        assert!(
+            !state.is_reviewed(UNIT, kind),
+            "UNIT, {kind:?}: marks do not count"
+        );
     }
 }
 
@@ -184,10 +215,11 @@ fn file_paths_include_the_old_path_of_a_rename() {
 
 #[test]
 fn a_partly_staged_file_is_not_reviewed_so_space_stages_the_rest() {
-    let state = state_with(|pr| {
+    let mut state = state_with(|pr| {
         pr.staged = Some(HashSet::new());
         pr.partly_staged = HashSet::from(["src/a.rs".to_string()]);
     });
+    state.selected = 2;
     assert!(state.is_partly_staged(CODE));
     assert!(!state.is_partly_staged(UNIT));
     assert!(!state.is_reviewed(CODE, MarkKind::Real));

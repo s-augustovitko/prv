@@ -97,18 +97,26 @@ fn empty_tree_has_no_rows() {
 
 #[test]
 fn only_subfolder_needs_every_entry_in_the_same_folder() {
-    assert_eq!(only_subfolder(&[(0, "a/x"), (1, "a/y")]), Some("a"));
-    assert_eq!(only_subfolder(&[(0, "a/x"), (1, "b/y")]), None);
-    assert_eq!(only_subfolder(&[(0, "a/x"), (1, "y")]), None);
-    assert_eq!(only_subfolder(&[]), None);
+    for (entries, want) in [
+        (vec![(0, "a/x"), (1, "a/y")], Some("a")),
+        (vec![(0, "a/x"), (1, "b/y")], None),
+        (vec![(0, "a/x"), (1, "y")], None),
+        (Vec::new(), None),
+    ] {
+        assert_eq!(only_subfolder(&entries), want, "{entries:?}");
+    }
 }
 
 #[test]
 fn is_inside_matches_whole_folder_names() {
-    assert!(is_inside("src/a.rs", "src"));
-    assert!(is_inside("src/app/a.rs", "src"));
-    assert!(!is_inside("srcs/a.rs", "src"));
-    assert!(!is_inside("src", "src"));
+    for (path, folder, want) in [
+        ("src/a.rs", "src", true),
+        ("src/app/a.rs", "src", true),
+        ("srcs/a.rs", "src", false),
+        ("src", "src", false),
+    ] {
+        assert_eq!(is_inside(path, folder), want, "{path:?} in {folder:?}");
+    }
 }
 
 #[test]
@@ -116,13 +124,58 @@ fn rows_without_groups_are_a_tree_of_the_tab_files() {
     let mut state = state();
     assert_eq!(
         state.rows(),
-        [folder(None, "src"), Row::File(CODE), Row::File(BINARY)]
+        [
+            Row::Root,
+            folder(None, "src"),
+            Row::File(CODE),
+            Row::File(BINARY)
+        ]
     );
     state.tab = Tab::NoOps;
     assert_eq!(
         state.rows(),
-        [folder(None, "src"), Row::File(CODE), Row::File(FORMATTING)]
+        [
+            Row::Root,
+            folder(None, "src"),
+            Row::File(CODE),
+            Row::File(FORMATTING)
+        ]
     );
+}
+
+#[test]
+fn the_root_row_holds_the_whole_tree_of_the_tab() {
+    let state = state();
+    let tree_rows = state.tree_rows();
+    let shown: Vec<(usize, &str)> = tree_rows
+        .iter()
+        .map(|tree_row| (tree_row.depth, tree_row.name.as_str()))
+        .collect();
+    assert_eq!(shown, [(0, "/"), (1, "src"), (2, "a.rs"), (1, "logo.png")]);
+    assert_eq!(state.row_files(&Row::Root), [CODE, BINARY]);
+}
+
+#[test]
+fn collapsing_the_root_row_hides_every_file_and_reveal_expands_it() {
+    let mut state = state();
+    state.toggle_collapsed();
+    assert_eq!(state.collapsed, HashSet::from([Row::Root]));
+    assert_eq!(state.rows(), [Row::Root]);
+    assert_eq!(
+        state.selected_files(),
+        [CODE, BINARY],
+        "still shown in the diff"
+    );
+    assert_eq!(state.reveal(BINARY), Some(3));
+    assert_eq!(state.collapsed, HashSet::new());
+}
+
+#[test]
+fn a_tab_without_files_has_no_root_row() {
+    let mut state = state_with(|pr| pr.files.clear());
+    assert_eq!(state.rows(), Vec::new());
+    state.tab = Tab::NoOps;
+    assert_eq!(state.rows(), Vec::new());
 }
 
 #[test]
@@ -167,7 +220,12 @@ fn noops_tab_ignores_groups() {
     state.tab = Tab::NoOps;
     assert_eq!(
         state.rows(),
-        [folder(None, "src"), Row::File(CODE), Row::File(FORMATTING)]
+        [
+            Row::Root,
+            folder(None, "src"),
+            Row::File(CODE),
+            Row::File(FORMATTING)
+        ]
     );
 }
 
@@ -244,18 +302,22 @@ fn collapsing_a_group_hides_its_files() {
 #[test]
 fn collapsing_a_folder_hides_its_files_and_expanding_shows_them() {
     let mut state = state();
+    state.selected = 1;
     state.toggle_collapsed();
     assert_eq!(state.collapsed, HashSet::from([folder(None, "src")]));
-    assert_eq!(state.rows(), [folder(None, "src"), Row::File(BINARY)]);
+    assert_eq!(
+        state.rows(),
+        [Row::Root, folder(None, "src"), Row::File(BINARY)]
+    );
     assert_eq!(state.selected_files(), [CODE], "still shown in the diff");
     state.toggle_collapsed();
-    assert_eq!(state.rows().len(), 3);
+    assert_eq!(state.rows().len(), 4);
 }
 
 #[test]
 fn collapsing_does_nothing_on_a_file() {
     let mut state = state();
-    state.selected = 1;
+    state.selected = 2;
     state.toggle_collapsed();
     assert_eq!(state.collapsed, HashSet::new());
     state.selected = 99;
@@ -267,12 +329,12 @@ fn collapsing_does_nothing_on_a_file() {
 fn next_unreviewed_file_wraps_around() {
     let mut state = state();
     assert_eq!(state.next_unreviewed_file(), Some(CODE));
-    state.selected = 1;
-    assert_eq!(state.next_unreviewed_file(), Some(BINARY));
     state.selected = 2;
+    assert_eq!(state.next_unreviewed_file(), Some(BINARY));
+    state.selected = 3;
     state.toggle_selected();
     assert_eq!(state.next_unreviewed_file(), Some(CODE));
-    state.selected = 1;
+    state.selected = 2;
     state.toggle_selected();
     assert_eq!(state.next_unreviewed_file(), None);
     state.tab = Tab::Unit;
@@ -321,14 +383,14 @@ fn reveal_expands_the_folders_hiding_a_file_and_no_others() {
         ));
     });
     state.collapsed = HashSet::from([folder(None, "src"), folder(None, "lib")]);
-    assert_eq!(state.reveal(CODE), Some(2));
+    assert_eq!(state.reveal(CODE), Some(3));
     assert_eq!(state.collapsed, HashSet::from([folder(None, "lib")]));
 }
 
 #[test]
 fn reveal_finds_visible_files_and_misses_hidden_ones() {
     let mut state = state();
-    assert_eq!(state.reveal(BINARY), Some(2));
+    assert_eq!(state.reveal(BINARY), Some(3));
     assert_eq!(state.reveal(UNIT), None, "not in this tab");
 }
 
@@ -340,20 +402,24 @@ fn a_collapsed_folder_stays_collapsed_when_it_merges_with_its_only_folder() {
             vec![hunk("@@ -1 +1 @@", &["+z"])],
         ));
     });
+    state.selected = 1;
     state.toggle_collapsed();
-    assert_eq!(state.rows(), [folder(None, "src"), Row::File(BINARY)]);
+    assert_eq!(
+        state.rows(),
+        [Row::Root, folder(None, "src"), Row::File(BINARY)]
+    );
     state.verdicts[CODE] = vec![Verdict::NoOp, Verdict::NoOp];
     let rows = state.tree_rows();
     assert_eq!(
-        rows[0].row,
+        rows[1].row,
         folder(None, "src/app"),
         "src only holds app now"
     );
-    assert!(rows[0].collapsed);
-    assert_eq!(rows.len(), 2);
+    assert!(rows[1].collapsed);
+    assert_eq!(rows.len(), 3);
     state.toggle_collapsed();
     assert_eq!(state.collapsed, HashSet::new(), "expanding clears both");
-    assert_eq!(state.rows().len(), 3);
+    assert_eq!(state.rows().len(), 4);
 }
 
 #[test]
@@ -376,10 +442,12 @@ fn collapse_keys_are_every_folder_a_merged_row_stands_for() {
         collapse_keys(&tree_row(Row::GroupHeading(2), "Code")),
         [Row::GroupHeading(2)]
     );
+    assert_eq!(collapse_keys(&tree_row(Row::Root, "/")), [Row::Root]);
 }
 
 #[test]
-fn only_folders_outside_groups_are_ungrouped_folders() {
+fn only_the_root_and_folders_outside_groups_are_ungrouped_folders() {
+    assert!(Row::Root.is_ungrouped_folder());
     assert!(folder(None, "src").is_ungrouped_folder());
     assert!(!folder(Some(0), "src").is_ungrouped_folder());
     assert!(!Row::GroupHeading(0).is_ungrouped_folder());

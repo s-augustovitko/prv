@@ -65,6 +65,8 @@ impl MarkKind {
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Row {
+    /// "/", above every file of the tab in the list without groups.
+    Root,
     GroupHeading(usize),
     /// A folder of the file tree, inside a group or not.
     Folder {
@@ -75,9 +77,10 @@ pub enum Row {
 }
 
 impl Row {
-    /// Whether the row is a folder of the list without groups, which the No-ops tab also shows.
+    /// Whether the row is "/" or a folder of the list without groups, which the No-ops tab also
+    /// shows.
     pub fn is_ungrouped_folder(&self) -> bool {
-        matches!(self, Row::Folder { group: None, .. })
+        matches!(self, Row::Root | Row::Folder { group: None, .. })
     }
 }
 

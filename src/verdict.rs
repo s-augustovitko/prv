@@ -1,5 +1,5 @@
-/// How sure Clef must be that a hunk is a no-op: at `noop` or above it moves to the No-ops tab,
-/// at `warning` or above it stays in its own tab, flagged as probably a no-op.
+/// How sure the check must be that a hunk is a no-op: at `noop` or above it moves to the No-ops
+/// tab, at `warning` or above it stays in its own tab, flagged as probably a no-op.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct Thresholds {
     pub noop: f64,

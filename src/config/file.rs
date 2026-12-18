@@ -6,14 +6,21 @@ use std::path::Path;
 use serde::Deserialize;
 
 /// Every setting: its environment variable and its key in `config.yaml`.
-pub(super) const SETTINGS: [(&str, &str); 23] = [
-    ("OLLAMA_DEFAULT", "ollama.default"),
-    ("OLLAMA_LOCAL_HOST", "ollama.local_host"),
-    ("OLLAMA_CLOUD_HOST", "ollama.cloud_host"),
-    ("OLLAMA_API_KEY", "ollama.api_key"),
-    ("OLLAMA_MODEL", "ollama.model"),
+pub(super) const SETTINGS: [(&str, &str); 28] = [
+    ("DECISION_DEFAULT", "decision.default"),
+    ("DECISION_LOCAL_HOST", "decision.local_host"),
+    ("DECISION_CLOUD_HOST", "decision.cloud_host"),
+    ("DECISION_API_KEY", "decision.api_key"),
+    ("DECISION_MODEL", "decision.model"),
     ("NOOP_THRESHOLD", "thresholds.noop"),
     ("WARNING_THRESHOLD", "thresholds.warning"),
+    ("CHECK_PROVIDER", "check.provider"),
+    ("CHECK_URL", "check.url"),
+    ("CHECK_MODEL", "check.model"),
+    ("CHECK_API_KEY", "check.api_key"),
+    ("CHECK_WORKERS", "check.workers"),
+    ("CHECK_BATCH_SIZE", "check.batch_size"),
+    ("CHECK_TIMEOUT_SECONDS", "check.timeout_seconds"),
     ("GROUPING_PROVIDER", "grouping.provider"),
     ("GROUPING_URL", "grouping.url"),
     ("GROUPING_MODEL", "grouping.model"),
@@ -24,18 +31,16 @@ pub(super) const SETTINGS: [(&str, &str); 23] = [
     ("MAX_UNTRACKED_LISTED", "max_untracked.listed"),
     ("MAX_UNTRACKED_FILES", "max_untracked.files"),
     ("MAX_UNTRACKED_TOTAL_BYTES", "max_untracked.total_bytes"),
-    ("CLEF_WORKERS", "clef.workers"),
-    ("CLEF_TIMEOUT_SECONDS", "clef.timeout_seconds"),
     ("FUNCTIONAL_TEST_FOLDERS", "test_folders.functional"),
     ("BLACKBOX_TEST_FOLDERS", "test_folders.blackbox"),
     ("UNIT_TEST_FOLDERS", "test_folders.unit"),
     ("UNIT_TEST_SUFFIXES", "test_folders.unit_suffixes"),
 ];
 
-const API_KEYS: [&str; 2] = ["OLLAMA_API_KEY", "GROUPING_API_KEY"];
+const API_KEYS: [&str; 3] = ["DECISION_API_KEY", "CHECK_API_KEY", "GROUPING_API_KEY"];
 
 /// Names a setting for messages by its file key and its variable, like
-/// `ollama.model (OLLAMA_MODEL)`.
+/// `decision.model (DECISION_MODEL)`.
 pub(super) fn setting_name(key: &str) -> String {
     match SETTINGS.iter().find(|(variable, _)| *variable == key) {
         Some((_, name)) => format!("{name} ({key})"),
@@ -92,17 +97,17 @@ fn shell_quoted(path: &Path) -> String {
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct ConfigFile {
-    ollama: Option<OllamaSection>,
+    decision: Option<DecisionSection>,
     thresholds: Option<ThresholdsSection>,
+    check: Option<CheckSection>,
     grouping: Option<GroupingSection>,
     max_untracked: Option<MaxUntrackedSection>,
-    clef: Option<ClefSection>,
     test_folders: Option<TestFoldersSection>,
 }
 
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
-struct OllamaSection {
+struct DecisionSection {
     default: Option<String>,
     local_host: Option<String>,
     cloud_host: Option<String>,
@@ -115,6 +120,18 @@ struct OllamaSection {
 struct ThresholdsSection {
     noop: Option<String>,
     warning: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct CheckSection {
+    provider: Option<String>,
+    url: Option<String>,
+    model: Option<String>,
+    api_key: Option<String>,
+    workers: Option<String>,
+    batch_size: Option<String>,
+    timeout_seconds: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -139,13 +156,6 @@ struct MaxUntrackedSection {
 
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
-struct ClefSection {
-    workers: Option<String>,
-    timeout_seconds: Option<String>,
-}
-
-#[derive(Deserialize, Default)]
-#[serde(deny_unknown_fields)]
 struct TestFoldersSection {
     functional: Option<Vec<String>>,
     blackbox: Option<Vec<String>>,
@@ -156,20 +166,27 @@ struct TestFoldersSection {
 impl ConfigFile {
     /// The settings that are set, by variable name; lists become comma-separated like a variable.
     fn into_vars(self) -> Result<HashMap<&'static str, String>, String> {
-        let ollama = self.ollama.unwrap_or_default();
+        let decision = self.decision.unwrap_or_default();
         let thresholds = self.thresholds.unwrap_or_default();
+        let check = self.check.unwrap_or_default();
         let grouping = self.grouping.unwrap_or_default();
         let max_untracked = self.max_untracked.unwrap_or_default();
-        let clef = self.clef.unwrap_or_default();
         let test_folders = self.test_folders.unwrap_or_default();
         let settings = [
-            ("OLLAMA_DEFAULT", ollama.default),
-            ("OLLAMA_LOCAL_HOST", ollama.local_host),
-            ("OLLAMA_CLOUD_HOST", ollama.cloud_host),
-            ("OLLAMA_API_KEY", ollama.api_key),
-            ("OLLAMA_MODEL", ollama.model),
+            ("DECISION_DEFAULT", decision.default),
+            ("DECISION_LOCAL_HOST", decision.local_host),
+            ("DECISION_CLOUD_HOST", decision.cloud_host),
+            ("DECISION_API_KEY", decision.api_key),
+            ("DECISION_MODEL", decision.model),
             ("NOOP_THRESHOLD", thresholds.noop),
             ("WARNING_THRESHOLD", thresholds.warning),
+            ("CHECK_PROVIDER", check.provider),
+            ("CHECK_URL", check.url),
+            ("CHECK_MODEL", check.model),
+            ("CHECK_API_KEY", check.api_key),
+            ("CHECK_WORKERS", check.workers),
+            ("CHECK_BATCH_SIZE", check.batch_size),
+            ("CHECK_TIMEOUT_SECONDS", check.timeout_seconds),
             ("GROUPING_PROVIDER", grouping.provider),
             ("GROUPING_URL", grouping.url),
             ("GROUPING_MODEL", grouping.model),
@@ -180,8 +197,6 @@ impl ConfigFile {
             ("MAX_UNTRACKED_LISTED", max_untracked.listed),
             ("MAX_UNTRACKED_FILES", max_untracked.files),
             ("MAX_UNTRACKED_TOTAL_BYTES", max_untracked.total_bytes),
-            ("CLEF_WORKERS", clef.workers),
-            ("CLEF_TIMEOUT_SECONDS", clef.timeout_seconds),
             (
                 "FUNCTIONAL_TEST_FOLDERS",
                 list("FUNCTIONAL_TEST_FOLDERS", test_folders.functional)?,

@@ -37,7 +37,7 @@ fn a_file_that_grew_past_the_limit_is_too_large() {
     let big = vec![b'x'; usize::try_from(MAX_UNTRACKED_FILE_BYTES).unwrap() + 1];
     fs::write(&path, big).unwrap();
     let runner = FakeRunner::new(vec![Ok("2222222bbbb\n")]);
-    let grown = regular_file(&runner, &root, "grows.log", &path, 1);
+    let grown = regular_file(&runner, &root, "grows.log", 1);
     assert_eq!(
         (grown.content, grown.content_id.as_deref()),
         (FileContent::TooLarge, Some("2222222"))
@@ -49,8 +49,7 @@ fn an_unreadable_file_is_not_read() {
     let dir = TempDir::new();
     let root = root_of(&dir);
     let runner = FakeRunner::new(Vec::new());
-    let path = dir.path().join("gone.txt");
-    let unreadable = regular_file(&runner, &root, "gone.txt", &path, 5);
+    let unreadable = regular_file(&runner, &root, "gone.txt", 5);
     assert_eq!(
         (unreadable.content, unreadable.content_id),
         (FileContent::NotRead, None)

@@ -2,8 +2,9 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
+use crate::claude::ask_claude;
+use crate::openai::OpenAiConfig;
 use crate::runner::CommandRunner;
 
 mod api;
@@ -43,41 +44,12 @@ pub struct Group {
 }
 
 /// Which AI groups the files.
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum GroupingProvider {
-    /// The `claude` command line tool, logged in.
-    Claude,
-    /// Any server with the `OpenAI` chat completions API, like `OpenAI`, `OpenRouter`, Gemini or
-    /// a local Ollama.
-    OpenAi {
-        /// Up to and including the API version, like `https://api.openai.com/v1`.
-        url: String,
-        api_key: String,
-        model: String,
-        /// How long the API may take to answer.
-        timeout: Duration,
-    },
-}
-
-/// Shows whether an API key is set without showing the key.
-impl std::fmt::Debug for GroupingProvider {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            GroupingProvider::Claude => f.write_str("Claude"),
-            GroupingProvider::OpenAi {
-                url,
-                api_key,
-                model,
-                timeout,
-            } => f
-                .debug_struct("OpenAi")
-                .field("url", url)
-                .field("api_key", &if api_key.is_empty() { "empty" } else { "set" })
-                .field("model", model)
-                .field("timeout", timeout)
-                .finish(),
-        }
-    }
+    /// The `claude` command line tool, logged in, stopped after `timeout`.
+    Claude { timeout: Duration },
+    /// Any server with the `OpenAI` chat completions API.
+    OpenAi(OpenAiConfig),
 }
 
 /// The prompt for `files`, or an error when files are given but not even one path fits.
@@ -126,40 +98,19 @@ pub fn request_groups(
 ) -> Result<Vec<Group>, String> {
     let prompt = grouping_prompt(files, limits)?;
     match provider {
-        GroupingProvider::Claude => groups_from_claude(runner, &prompt),
-        GroupingProvider::OpenAi {
-            url,
-            api_key,
-            model,
-            timeout,
-        } => groups_from_api(url, api_key, model, *timeout, &prompt),
+        GroupingProvider::Claude { timeout } => groups_from_claude(runner, &prompt, *timeout),
+        GroupingProvider::OpenAi(config) => groups_from_api(config, &prompt),
     }
 }
 
-fn groups_from_claude(runner: &dyn CommandRunner, prompt: &str) -> Result<Vec<Group>, String> {
-    // Only the user's own settings and no MCP servers: prv usually runs inside the PR's repo,
-    // whose `.claude/settings.json` hooks or `.mcp.json` servers would run the PR author's code.
-    let args = [
-        "-p",
-        "--setting-sources",
-        "user",
-        "--strict-mcp-config",
-        "--output-format",
-        "json",
-        "--tools",
-        "",
-        "--no-session-persistence",
-        "--json-schema",
-        GROUPS_SCHEMA,
-    ];
-    let stdout = runner.run("claude", &args, Some(prompt))?;
-    let no_groups = || "claude returned no groups".to_string();
-    let reply: Value = serde_json::from_str(&stdout).map_err(|_| no_groups())?;
-    if reply["is_error"].as_bool() == Some(true) {
-        let message = reply["result"].as_str().filter(|m| !m.is_empty());
-        return Err(message.unwrap_or("claude failed").to_string());
-    }
-    serde_json::from_value(reply["structured_output"]["groups"].clone()).map_err(|_| no_groups())
+fn groups_from_claude(
+    runner: &dyn CommandRunner,
+    prompt: &str,
+    timeout: Duration,
+) -> Result<Vec<Group>, String> {
+    let output = ask_claude(runner, prompt, GROUPS_SCHEMA, timeout)?;
+    serde_json::from_value(output["groups"].clone())
+        .map_err(|_| "claude returned no groups".to_string())
 }
 
 /// Whether normalized groups put any file in a group of its own, not only in "Ungrouped".

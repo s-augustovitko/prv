@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Child, Command, Stdio};
@@ -22,14 +21,21 @@ const POLL_INTERVAL: Duration = Duration::from_millis(20);
 pub trait CommandRunner: Send + Sync {
     /// Returns stdout, or stderr (or stdout) when the program fails.
     fn run(&self, program: &str, args: &[&str], stdin: Option<&str>) -> Result<String, String>;
+
+    /// Like `run`, but stops `program` after `timeout` instead of the runner's timeout.
+    fn run_with_timeout(
+        &self,
+        program: &str,
+        args: &[&str],
+        stdin: Option<&str>,
+        timeout: Duration,
+    ) -> Result<String, String>;
 }
 
 pub struct SystemRunner {
     /// A program still running after this long is killed. `None` is for programs on the
     /// terminal, which may ask the user something and take any time.
     timeout: Option<Duration>,
-    /// Programs with a timeout of their own, like the `claude` that groups files.
-    program_timeouts: HashMap<String, Duration>,
     /// Programs started and not finished yet, so `stop_all` can kill them.
     running: Mutex<Vec<Arc<Mutex<Child>>>>,
     /// Set by `stop_all`: no program starts after it.
@@ -46,16 +52,9 @@ impl SystemRunner {
         SystemRunner::with_timeout(None)
     }
 
-    /// Gives `program` its own `timeout` instead of the runner's.
-    pub fn with_program_timeout(mut self, program: &str, timeout: Duration) -> SystemRunner {
-        self.program_timeouts.insert(program.to_string(), timeout);
-        self
-    }
-
     fn with_timeout(timeout: Option<Duration>) -> SystemRunner {
         SystemRunner {
             timeout,
-            program_timeouts: HashMap::new(),
             running: Mutex::new(Vec::new()),
             stopping: AtomicBool::new(false),
         }
@@ -70,14 +69,13 @@ impl SystemRunner {
         }
     }
 
-    /// Waits for `child` to exit, killing it at the timeout.
+    /// Waits for `child` to exit, killing it at `timeout`.
     fn wait(
-        &self,
         program: &str,
         child: &Mutex<Child>,
+        timeout: Option<Duration>,
     ) -> Result<std::process::ExitStatus, String> {
         let start = Instant::now();
-        let timeout = self.program_timeouts.get(program).copied().or(self.timeout);
         loop {
             if let Some(status) = locked(child)
                 .try_wait()
@@ -105,6 +103,29 @@ impl SystemRunner {
 
 impl CommandRunner for SystemRunner {
     fn run(&self, program: &str, args: &[&str], stdin: Option<&str>) -> Result<String, String> {
+        self.run_until(program, args, stdin, self.timeout)
+    }
+
+    fn run_with_timeout(
+        &self,
+        program: &str,
+        args: &[&str],
+        stdin: Option<&str>,
+        timeout: Duration,
+    ) -> Result<String, String> {
+        self.run_until(program, args, stdin, Some(timeout))
+    }
+}
+
+impl SystemRunner {
+    /// Runs `program`, stopping it after `timeout` when there is one.
+    fn run_until(
+        &self,
+        program: &str,
+        args: &[&str],
+        stdin: Option<&str>,
+        timeout: Option<Duration>,
+    ) -> Result<String, String> {
         if self.stopping.load(Ordering::SeqCst) {
             return Err(format!("`{program}` was not started: prv is quitting"));
         }
@@ -143,7 +164,7 @@ impl CommandRunner for SystemRunner {
         if self.stopping.load(Ordering::SeqCst) {
             let _ = locked(&child).kill();
         }
-        let status = self.wait(program, &child);
+        let status = SystemRunner::wait(program, &child, timeout);
         locked(&self.running).retain(|other| !Arc::ptr_eq(other, &child));
         let status = status?;
         let grace_end = Instant::now() + OUTPUT_GRACE;

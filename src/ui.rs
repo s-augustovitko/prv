@@ -40,7 +40,15 @@ pub fn draw(frame: &mut Frame, app: &App) {
             frame.render_widget(Paragraph::new(text), body);
         }
         Screen::Picker(picker) => draw_picker(frame, body, picker),
-        Screen::Review(state) => draw_review(frame, body, state, app.focus, app.searching),
+        Screen::Review(state) => draw_review(
+            frame,
+            body,
+            ReviewView {
+                state,
+                focus: app.focus,
+                searching: app.searching,
+            },
+        ),
     }
     frame.render_widget(Paragraph::new(status_text(app)).yellow(), status);
     frame.render_widget(Paragraph::new(key_hints(app)).dark_gray(), hints);
@@ -67,9 +75,9 @@ fn header_line(app: &App) -> Line<'static> {
     Line::from(vec![Span::raw("prv").bold(), Span::raw(pr)])
 }
 
-/// Which Ollama is used, shown on the right of the header so a long title cannot hide it.
+/// What checks the hunks, shown on the right of the header so a long title cannot hide it.
 fn provider_label(app: &App) -> String {
-    format!(" [{}: {}]", app.provider().label(), app.model())
+    format!(" [{}]", app.check_label())
 }
 
 fn status_text(app: &App) -> String {
@@ -134,7 +142,15 @@ fn draw_picker(frame: &mut Frame, area: Rect, picker: &PickerState) {
     frame.render_widget(Paragraph::new(lines).block(block), area);
 }
 
-fn draw_review(frame: &mut Frame, area: Rect, state: &ReviewState, focus: Focus, searching: bool) {
+#[derive(Copy, Clone)]
+struct ReviewView<'a> {
+    state: &'a ReviewState,
+    focus: Focus,
+    searching: bool,
+}
+
+fn draw_review(frame: &mut Frame, area: Rect, view: ReviewView) {
+    let state = view.state;
     let titles = state.tab_titles();
     let areas = review_areas(area, &titles);
     let selected_tab = Tab::ALL.iter().position(|&tab| tab == state.tab);
@@ -142,14 +158,8 @@ fn draw_review(frame: &mut Frame, area: Rect, state: &ReviewState, focus: Focus,
         .select(selected_tab)
         .highlight_style(Style::new().fg(Color::Green).bold().reversed());
     frame.render_widget(tabs, areas.tabs);
-    draw_file_list(
-        frame,
-        areas.list,
-        state,
-        &state.tree_rows(),
-        focus == Focus::Files,
-    );
-    draw_diff(frame, areas.diff, state, focus == Focus::Diff, searching);
+    draw_file_list(frame, areas.list, view, &state.tree_rows());
+    draw_diff(frame, areas.diff, view);
 }
 
 /// The selected row: bold and inverted in the focused panel, gray in the other one.

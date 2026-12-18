@@ -26,11 +26,11 @@ impl ReviewState {
         self.list_rows(Some(&self.collapsed))
     }
 
-    /// One file tree per group, or one for the whole tab, hiding what is inside `collapsed` rows.
+    /// One file tree per group, or one under "/" for the whole tab, hiding what is inside
+    /// `collapsed` rows.
     fn list_rows(&self, collapsed: Option<&HashSet<Row>>) -> Vec<TreeRow> {
         let Some(groups) = self.groups.as_ref().filter(|_| self.tab != Tab::NoOps) else {
-            let files = self.files_in_tab(self.tab);
-            return file_tree(&self.paths(&files), None, 0, collapsed);
+            return self.root_rows(collapsed);
         };
         let mut rows = Vec::new();
         for (index, group) in groups.iter().enumerate() {
@@ -53,10 +53,30 @@ impl ReviewState {
         rows
     }
 
-    /// The files a row stands for in this tab: its own file, or every file inside a group or
-    /// folder.
+    /// The "/" row with the tree of every file of the tab inside; nothing when the tab is empty.
+    fn root_rows(&self, collapsed: Option<&HashSet<Row>>) -> Vec<TreeRow> {
+        let files = self.files_in_tab(self.tab);
+        if files.is_empty() {
+            return Vec::new();
+        }
+        let hidden = collapsed.is_some_and(|collapsed| collapsed.contains(&Row::Root));
+        let mut rows = vec![TreeRow {
+            row: Row::Root,
+            depth: 0,
+            name: "/".to_string(),
+            collapsed: hidden,
+        }];
+        if !hidden {
+            rows.extend(file_tree(&self.paths(&files), None, 1, collapsed));
+        }
+        rows
+    }
+
+    /// The files a row stands for in this tab: its own file, or every file inside "/", a group
+    /// or a folder.
     pub fn row_files(&self, row: &Row) -> Vec<usize> {
         match row {
+            Row::Root => self.files_in_tab(self.tab),
             Row::File(file) => vec![*file],
             Row::GroupHeading(group) => self.group_files_in_tab(*group),
             Row::Folder { group, path } => {

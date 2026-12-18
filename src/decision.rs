@@ -1,18 +1,9 @@
-use crate::hashing::sha256_hex;
+use crate::check::{NOOP_CRITERION, QUESTION_INSTRUCTIONS, REAL_CRITERION};
 use serde_json::{Value, json};
 use std::time::Duration;
 
-const QUESTION_INSTRUCTIONS: &str = "Is this diff hunk a no-op, meaning it does not change the program's runtime behavior, the data, or the test expectations in any way?";
-const NOOP_CRITERION: &str = "No-op: only formatting, whitespace, line wrapping, import ordering, quote or semicolon style, reordering that has no effect, comment edits, or renaming a variable, function or field consistently.";
-const REAL_CRITERION: &str = "Real change: behavior, values, strings, logic, dependencies, data or test expectations differ in any way.";
-pub const MAX_HUNK_BYTES: usize = 60 * 1024;
-
 const UNEXPECTED_RESPONSE: &str = "Ollama: unexpected response";
 const MAX_DETAIL_CHARS: usize = 120;
-
-pub fn question_hash() -> String {
-    sha256_hex(&[QUESTION_INSTRUCTIONS, NOOP_CRITERION, REAL_CRITERION])
-}
 
 fn request_body(model: &str, path: &str, hunk_text: &str) -> Value {
     json!({
@@ -57,21 +48,21 @@ pub fn first_line(text: &str) -> String {
 }
 
 #[derive(Clone)]
-pub struct ClefClient {
+pub struct DecisionClient {
     agent: ureq::Agent,
     host: String,
     api_key: String,
     model: String,
 }
 
-impl ClefClient {
-    pub fn new(host: &str, api_key: &str, model: &str, timeout: Duration) -> ClefClient {
+impl DecisionClient {
+    pub fn new(host: &str, api_key: &str, model: &str, timeout: Duration) -> DecisionClient {
         let agent = ureq::Agent::config_builder()
             .timeout_global(Some(timeout))
             .http_status_as_error(false)
             .build()
             .into();
-        ClefClient {
+        DecisionClient {
             agent,
             host: host.trim_end_matches('/').to_string(),
             api_key: api_key.to_string(),

@@ -5,6 +5,7 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 
+use crate::check::MAX_HUNK_BYTES;
 use crate::github::{PrListing, PullRequest};
 use crate::grouping::Group;
 use crate::local::watch::Change;
@@ -45,7 +46,7 @@ pub enum WorkerMessage {
     FilesChanged(Result<Change, String>),
 }
 
-/// Clef checks allowed to run at once against one host across every batch, so a refresh while
+/// No-op checks allowed to run at once against one host across every batch, so a refresh while
 /// checks run never sends it more than `limit` requests.
 pub struct CheckSlots {
     limit: usize,
@@ -83,7 +84,8 @@ impl Drop for TakenSlot<'_> {
     }
 }
 
-pub type CheckFn = Arc<dyn Fn(&str, &str) -> Result<f64, String> + Send + Sync>;
+/// Checks a batch of hunks at once and answers each of them, in the same order.
+pub type CheckFn = Arc<dyn Fn(&[HunkJob]) -> Vec<Result<f64, String>> + Send + Sync>;
 
 /// Runs `task` on a thread and sends its message, or `if_crashed` when it panics.
 pub fn spawn_task(
@@ -97,44 +99,94 @@ pub fn spawn_task(
     })
 }
 
-pub fn spawn_clef_checks(
-    check: &CheckFn,
-    jobs: Vec<HunkJob>,
-    current_generation: &Arc<AtomicU64>,
-    slots: &Arc<CheckSlots>,
-    tx: &Sender<WorkerMessage>,
-) -> Vec<JoinHandle<()>> {
-    let worker_count = slots.limit.min(jobs.len());
-    let queue = Arc::new(Mutex::new(VecDeque::from(jobs)));
-    std::iter::repeat_with(|| {
-        let queue = Arc::clone(&queue);
-        let check = Arc::clone(check);
-        let current_generation = Arc::clone(current_generation);
-        let slots = Arc::clone(slots);
-        let tx = tx.clone();
-        thread::spawn(move || {
-            loop {
-                let Some(job) = queue.lock().ok().and_then(|mut q| q.pop_front()) else {
-                    return;
+pub struct CheckWorkers {
+    current_generation: Arc<AtomicU64>,
+    slots: Arc<CheckSlots>,
+    tx: Sender<WorkerMessage>,
+}
+
+impl CheckWorkers {
+    pub fn new(
+        current_generation: &Arc<AtomicU64>,
+        slots: &Arc<CheckSlots>,
+        tx: &Sender<WorkerMessage>,
+    ) -> CheckWorkers {
+        CheckWorkers {
+            current_generation: Arc::clone(current_generation),
+            slots: Arc::clone(slots),
+            tx: tx.clone(),
+        }
+    }
+
+    /// Checks `jobs` in batches of up to `batch_size`, one batch per check.
+    pub fn spawn(
+        &self,
+        check: &CheckFn,
+        jobs: Vec<HunkJob>,
+        batch_size: usize,
+    ) -> Vec<JoinHandle<()>> {
+        let batches = batches(jobs, batch_size);
+        let worker_count = self.slots.limit.min(batches.len());
+        let queue = Arc::new(Mutex::new(VecDeque::from(batches)));
+        std::iter::repeat_with(|| {
+            let queue = Arc::clone(&queue);
+            let check = Arc::clone(check);
+            let current_generation = Arc::clone(&self.current_generation);
+            let slots = Arc::clone(&self.slots);
+            let tx = self.tx.clone();
+            thread::spawn(move || {
+                let is_stale = |batch: &[HunkJob]| {
+                    let generation = current_generation.load(Ordering::SeqCst);
+                    batch.iter().any(|job| job.generation != generation)
                 };
-                if job.generation != current_generation.load(Ordering::SeqCst) {
-                    return;
+                loop {
+                    let Some(batch) = queue.lock().ok().and_then(|mut q| q.pop_front()) else {
+                        return;
+                    };
+                    if is_stale(&batch) {
+                        return;
+                    }
+                    let _slot = slots.take();
+                    // The wait for a slot can be long enough for the batch to go stale.
+                    if is_stale(&batch) {
+                        return;
+                    }
+                    let results = catch_unwind(AssertUnwindSafe(|| check(&batch)))
+                        .unwrap_or_else(|_| vec![Err(TASK_CRASHED.to_string()); batch.len()]);
+                    for (job, result) in batch.into_iter().zip(results) {
+                        if tx.send(WorkerMessage::HunkChecked { job, result }).is_err() {
+                            return;
+                        }
+                    }
                 }
-                let _slot = slots.take();
-                // The wait for a slot can be long enough for the job to go stale.
-                if job.generation != current_generation.load(Ordering::SeqCst) {
-                    return;
-                }
-                let result = catch_unwind(AssertUnwindSafe(|| check(&job.path, &job.hunk_text)))
-                    .unwrap_or_else(|_| Err(TASK_CRASHED.to_string()));
-                if tx.send(WorkerMessage::HunkChecked { job, result }).is_err() {
-                    return;
-                }
-            }
+            })
         })
-    })
-    .take(worker_count)
-    .collect()
+        .take(worker_count)
+        .collect()
+    }
+}
+
+/// Splits `jobs`, in order, into batches of one file (so it cannot sway another file's checks),
+/// at most `batch_size` jobs and `MAX_HUNK_BYTES` of paths and hunks; a bigger job goes alone.
+fn batches(jobs: Vec<HunkJob>, batch_size: usize) -> Vec<Vec<HunkJob>> {
+    let mut batches = Vec::new();
+    let mut batch: Vec<HunkJob> = Vec::new();
+    let mut batch_bytes = 0;
+    for job in jobs {
+        let job_bytes = job.path.len() + job.hunk_text.len();
+        let is_other_file = batch.last().is_some_and(|last| last.path != job.path);
+        let is_full = batch.len() >= batch_size || batch_bytes + job_bytes > MAX_HUNK_BYTES;
+        if !batch.is_empty() && (is_full || is_other_file) {
+            batches.push(std::mem::take(&mut batch));
+            batch_bytes = 0;
+        }
+        batch_bytes += job_bytes;
+        batch.push(job);
+    }
+    if !batch.is_empty() {
+        batches.push(batch);
+    }
+    batches
 }
 
 #[cfg(test)]
