@@ -4,11 +4,12 @@ use super::*;
 
 use ratatui::crossterm::event::{KeyCode, KeyModifiers};
 
+use crate::app::Focus;
 use crate::app::REFRESHING;
+use crate::app::screen::Effect;
 use crate::app::test_helpers::{
     app, check, loaded, open, press, press_with, review, review_mut, sample_pr,
 };
-use crate::app::{Effect, Focus};
 use crate::diff::FileContent;
 use crate::github::source::PrArg;
 use crate::review::{Row, Tab};
@@ -36,12 +37,12 @@ fn selection_moves_to_the_nearest_row_when_its_file_leaves() {
     press(&mut app, KeyCode::Char('j'));
     press(&mut app, KeyCode::Char('j'));
     press(&mut app, KeyCode::Char('j'));
-    review_mut(&mut app).diff_scroll = 3;
+    review_mut(&mut app).diff_scroll.line = 3;
     check(&mut app, &jobs[2], Ok(1.0));
     let state = review(&app);
     assert_eq!(state.selected, 3);
     assert_eq!(state.rows()[3], Row::File(2));
-    assert_eq!(state.diff_scroll, 0);
+    assert_eq!(state.diff_scroll.line, 0);
 }
 
 #[test]
@@ -49,11 +50,14 @@ fn file_list_movement_is_clamped_and_resets_the_diff_scroll() {
     let dir = TempDir::new();
     let mut app = app(&dir);
     open(&mut app);
-    review_mut(&mut app).diff_scroll = 2;
+    review_mut(&mut app).diff_scroll.line = 2;
     press(&mut app, KeyCode::Up);
-    assert_eq!(review(&app).diff_scroll, 2, "no move, no reset");
+    assert_eq!(review(&app).diff_scroll.line, 2, "no move, no reset");
     press(&mut app, KeyCode::PageDown);
-    assert_eq!((review(&app).selected, review(&app).diff_scroll), (4, 0));
+    assert_eq!(
+        (review(&app).selected, review(&app).diff_scroll.line),
+        (4, 0)
+    );
     press(&mut app, KeyCode::PageUp);
     assert_eq!(review(&app).selected, 0);
     press(&mut app, KeyCode::End);
@@ -69,16 +73,16 @@ fn diff_movement_scrolls_within_the_diff() {
     open(&mut app);
     press(&mut app, KeyCode::Char('l'));
     press(&mut app, KeyCode::Char('j'));
-    assert_eq!(review(&app).diff_scroll, 1);
+    assert_eq!(review(&app).diff_scroll.line, 1);
     press(&mut app, KeyCode::End);
-    let last = review(&app).diff_line_count() - 1;
-    assert_eq!(review(&app).diff_scroll, last);
+    let last = review(&app).diff_panes()[0].lines.len() - 1;
+    assert_eq!(review(&app).diff_scroll.line, last);
     press(&mut app, KeyCode::Down);
-    assert_eq!(review(&app).diff_scroll, last);
+    assert_eq!(review(&app).diff_scroll.line, last);
     press(&mut app, KeyCode::Char('k'));
-    assert_eq!(review(&app).diff_scroll, last - 1);
+    assert_eq!(review(&app).diff_scroll.line, last - 1);
     press(&mut app, KeyCode::Home);
-    assert_eq!(review(&app).diff_scroll, 0);
+    assert_eq!(review(&app).diff_scroll.line, 0);
     assert_eq!(review(&app).selected, 0);
 }
 
@@ -117,12 +121,12 @@ fn refresh_resets_the_scroll_when_the_selected_file_is_gone() {
     press(&mut app, KeyCode::Down);
     press(&mut app, KeyCode::Down);
     press(&mut app, KeyCode::Down);
-    review_mut(&mut app).diff_scroll = 1;
+    review_mut(&mut app).diff_scroll.line = 1;
     let mut refreshed = sample_pr();
     refreshed.files.remove(1);
     app.handle_message(loaded(&app, Ok(refreshed)));
     assert_eq!(review(&app).selected, 3);
-    assert_eq!(review(&app).diff_scroll, 0);
+    assert_eq!(review(&app).diff_scroll.line, 0);
 }
 
 #[test]
@@ -187,7 +191,7 @@ fn r_refreshes_the_pr_and_keeps_the_view() {
         Row::File(2),
         "src/b.rs moved down"
     );
-    assert_eq!(state.diff_scroll, 1);
+    assert_eq!(state.diff_scroll.line, 1);
     assert_eq!(state.search, "d");
 }
 
@@ -218,12 +222,16 @@ fn switching_tabs_resets_the_view() {
     open(&mut app);
     let state = review_mut(&mut app);
     state.selected = 1;
-    state.diff_scroll = 2;
-    state.diff_hscroll = 8;
+    state.diff_scroll.line = 2;
+    state.diff_scroll.column = 8;
     press(&mut app, KeyCode::Tab);
     let state = review(&app);
     assert_eq!(
-        (state.selected, state.diff_scroll, state.diff_hscroll),
+        (
+            state.selected,
+            state.diff_scroll.line,
+            state.diff_scroll.column
+        ),
         (0, 0, 0)
     );
 }

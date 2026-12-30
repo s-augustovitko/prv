@@ -1,9 +1,9 @@
 use ratatui::crossterm::event::KeyCode;
 
+use crate::app::screen::{Effect, Screen};
 use crate::app::test_helpers::{
     app, listing, picker, picker_mut, picker_selected, picking, press, type_text,
 };
-use crate::app::{Effect, Screen};
 use crate::github::source::PrArg;
 use crate::test_support::{TempDir, summary};
 use crate::worker::WorkerMessage;

@@ -6,7 +6,8 @@ use ratatui::buffer::Buffer;
 use ratatui::style::Style;
 use ratatui::text::Line;
 
-use crate::app::{App, Screen};
+use crate::app::App;
+use crate::app::screen::Screen;
 use crate::category::TestFolders;
 use crate::diff::FileContent;
 use crate::github::PullRequest;
@@ -130,7 +131,7 @@ pub(super) fn diff_texts(app: &App, height: usize, width: usize) -> Vec<String> 
     let state = review_state_ref(app);
     texts(&visible_diff_lines(
         state,
-        &state.diff_layout(),
+        &state.diff_panes()[0],
         height,
         width,
     ))

@@ -16,5 +16,11 @@ pub fn sha256_hex(parts: &[&str]) -> String {
         .collect()
 }
 
+/// Names the fence lines around untrusted text in a prompt. It is a hash of every fenced part, so
+/// no part can hold a fence line of its own prompt.
+pub fn fence_id(parts: &[&str]) -> String {
+    sha256_hex(parts)[..16].to_string()
+}
+
 #[cfg(test)]
 mod tests;

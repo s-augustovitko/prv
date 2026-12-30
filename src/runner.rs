@@ -1,6 +1,6 @@
 use std::io::{Read, Write};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
@@ -74,7 +74,7 @@ impl SystemRunner {
         program: &str,
         child: &Mutex<Child>,
         timeout: Option<Duration>,
-    ) -> Result<std::process::ExitStatus, String> {
+    ) -> Result<ExitStatus, String> {
         let start = Instant::now();
         loop {
             if let Some(status) = locked(child)
@@ -129,8 +129,32 @@ impl SystemRunner {
         if self.stopping.load(Ordering::SeqCst) {
             return Err(format!("`{program}` was not started: prv is quitting"));
         }
-        let not_runnable =
-            |e: std::io::Error| format!("`{program}` not found or not runnable: {e}");
+        let mut child = self.start(program, args, stdin)?;
+        let stdout = child.stdout.take().map(Output::read);
+        let stderr = child.stderr.take().map(Output::read);
+        let child = Arc::new(Mutex::new(child));
+        locked(&self.running).push(Arc::clone(&child));
+        // `stop_all` may have run between the check above and the push.
+        if self.stopping.load(Ordering::SeqCst) {
+            let _ = locked(&child).kill();
+        }
+        let status = SystemRunner::wait(program, &child, timeout);
+        locked(&self.running).retain(|other| !Arc::ptr_eq(other, &child));
+        let status = status?;
+        Output::wait_until_read([stdout.as_ref(), stderr.as_ref()]);
+        let stdout = Output::text(stdout.as_ref());
+        if status.success() {
+            return Ok(stdout);
+        }
+        Err(failure(
+            program,
+            status,
+            [Output::text(stderr.as_ref()), stdout],
+        ))
+    }
+
+    /// Starts `program` and writes `stdin` to it.
+    fn start(&self, program: &str, args: &[&str], stdin: Option<&str>) -> Result<Child, String> {
         let on_the_terminal = self.timeout.is_none();
         let mut command = Command::new(program);
         command
@@ -147,7 +171,9 @@ impl SystemRunner {
             // not stop it too.
             command.process_group(0);
         }
-        let mut child = command.spawn().map_err(not_runnable)?;
+        let mut child = command
+            .spawn()
+            .map_err(|e| format!("`{program}` not found or not runnable: {e}"))?;
         if let (Some(input), Some(mut pipe)) = (stdin, child.stdin.take()) {
             let input = input.to_string();
             // On its own thread so a child that never reads cannot outlast the timeout. A child
@@ -156,38 +182,20 @@ impl SystemRunner {
                 let _ = pipe.write_all(input.as_bytes());
             });
         }
-        let stdout = child.stdout.take().map(Output::read);
-        let stderr = child.stderr.take().map(Output::read);
-        let child = Arc::new(Mutex::new(child));
-        locked(&self.running).push(Arc::clone(&child));
-        // `stop_all` may have run between the check above and the push.
-        if self.stopping.load(Ordering::SeqCst) {
-            let _ = locked(&child).kill();
-        }
-        let status = SystemRunner::wait(program, &child, timeout);
-        locked(&self.running).retain(|other| !Arc::ptr_eq(other, &child));
-        let status = status?;
-        let grace_end = Instant::now() + OUTPUT_GRACE;
-        while [&stdout, &stderr]
-            .iter()
-            .any(|output| output.as_ref().is_some_and(|o| !o.done()))
-            && Instant::now() < grace_end
-        {
-            thread::sleep(POLL_INTERVAL);
-        }
-        let stdout = Output::text(stdout.as_ref());
-        if status.success() {
-            return Ok(stdout);
-        }
-        if status.signal() == Some(SIGINT) {
-            return Err(format!("`{program}` was cancelled"));
-        }
-        Err([Output::text(stderr.as_ref()), stdout]
-            .into_iter()
-            .map(|text| text.trim().to_string())
-            .find(|text| !text.is_empty())
-            .unwrap_or_else(|| format!("`{program}` exited with {status}")))
+        Ok(child)
     }
+}
+
+/// Why `program` failed: the first of its `outputs` with text, or else its exit status.
+fn failure(program: &str, status: ExitStatus, outputs: [String; 2]) -> String {
+    if status.signal() == Some(SIGINT) {
+        return format!("`{program}` was cancelled");
+    }
+    outputs
+        .into_iter()
+        .map(|text| text.trim().to_string())
+        .find(|text| !text.is_empty())
+        .unwrap_or_else(|| format!("`{program}` exited with {status}"))
 }
 
 /// A pipe read on its own thread, so a child writing a lot never blocks on a full pipe, and
@@ -216,6 +224,14 @@ impl Output {
         Output { bytes, reader }
     }
 
+    /// Waits up to `OUTPUT_GRACE` for `outputs` to be read to their end.
+    fn wait_until_read(outputs: [Option<&Output>; 2]) {
+        let grace_end = Instant::now() + OUTPUT_GRACE;
+        while outputs.iter().flatten().any(|output| !output.done()) && Instant::now() < grace_end {
+            thread::sleep(POLL_INTERVAL);
+        }
+    }
+
     /// Whether the pipe was read to its end.
     fn done(&self) -> bool {
         self.reader.is_finished()
@@ -236,7 +252,7 @@ impl Drop for Output {
 }
 
 /// Locks `mutex`, also after a thread panicked while holding it: the data is still usable.
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 

@@ -29,3 +29,12 @@ fn output_is_64_lowercase_hex_chars() {
     assert_eq!(hash.len(), 64);
     assert!(hash.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')));
 }
+
+#[test]
+fn fence_id_is_short_and_changes_with_any_part() {
+    let id = fence_id(&["a.rs", "+a"]);
+    assert_eq!(id.len(), 16);
+    for parts in [&["a.rs", "+b"][..], &["b.rs", "+a"], &["a.rs"], &[]] {
+        assert_ne!(fence_id(parts), id, "{parts:?}");
+    }
+}

@@ -1,10 +1,11 @@
 use ratatui::crossterm::event::KeyCode;
 
+use crate::app::screen::{Effect, Loading, Screen};
 use crate::app::test_helpers::{
     app, check, listing, loaded, local_changes, open, picker, picker_selected, press, review,
     review_mut, sample_pr,
 };
-use crate::app::{App, Effect, Focus, Loading, Screen};
+use crate::app::{App, Focus};
 use crate::diff::FileContent;
 use crate::github::PrListing;
 use crate::github::source::{PrArg, Source};
@@ -108,7 +109,9 @@ fn space_marks_the_file_and_saves_it() {
     open(&mut app);
     press(&mut app, KeyCode::Char(' '));
     assert!(review(&app).is_reviewed(0, crate::review::MarkKind::Real));
-    let saved = Store::new(dir.path().into()).load_marks(&pr_ref().key());
+    let saved = Store::new(dir.path().into())
+        .load_marks(&pr_ref().key())
+        .unwrap();
     assert_eq!(saved, review(&app).marks);
 }
 
@@ -130,7 +133,27 @@ fn failing_to_save_marks_shows_the_error() {
     let mut app = App::new(config(&[]), Store::new(blocker), true);
     open(&mut app);
     press(&mut app, KeyCode::Char(' '));
-    assert!(app.status.starts_with("cannot write"), "{}", app.status);
+    assert!(app.status.starts_with("cannot read"), "{}", app.status);
+}
+
+#[test]
+fn marks_that_cannot_be_read_are_shown_and_kept() {
+    let dir = TempDir::new();
+    let path = dir.path().join("marks/owner_repo_7.json");
+    std::fs::create_dir_all(dir.path().join("marks")).unwrap();
+    std::fs::write(&path, "not json").unwrap();
+    let mut app = app(&dir);
+    open(&mut app);
+    let error = format!("cannot read {}", path.display());
+    assert!(app.status.starts_with(&error), "{}", app.status);
+    assert!(review(&app).marks.is_empty());
+    press(&mut app, KeyCode::Char(' '));
+    assert!(app.status.starts_with(&error), "{}", app.status);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "not json");
+    assert!(
+        review(&app).marks.is_empty(),
+        "a mark that was not saved is not shown"
+    );
 }
 
 #[test]
@@ -253,7 +276,9 @@ fn only_changed_marks_are_saved_so_other_windows_keep_theirs() {
     press(&mut second, KeyCode::Down);
     press(&mut second, KeyCode::Down);
     press(&mut second, KeyCode::Char(' '));
-    let saved = Store::new(dir.path().into()).load_marks(&pr_ref().key());
+    let saved = Store::new(dir.path().into())
+        .load_marks(&pr_ref().key())
+        .unwrap();
     assert_eq!(saved.len(), 2, "{saved:?}");
 }
 

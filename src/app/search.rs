@@ -2,8 +2,9 @@ use ratatui::crossterm::event::KeyCode;
 
 use crate::review::ReviewState;
 
+use super::navigation::focused_box;
 use super::screen::Screen;
-use super::{App, Focus};
+use super::{App, DIFF_FOCUS, Focus};
 
 impl App {
     pub(super) fn search_key(&mut self, code: KeyCode) {
@@ -36,8 +37,8 @@ impl App {
         if state.search.is_empty() {
             return;
         }
-        if jump_to_match(state, jump) {
-            self.focus = Focus::Diff;
+        if let Some(focus) = jump_to_match(state, self.focus, jump) {
+            self.focus = focus;
         } else {
             self.status = format!("No matches for \"{}\"", state.search);
         }
@@ -52,20 +53,21 @@ pub(super) enum Jump {
     Previous,
 }
 
-/// Scrolls the diff so a search match is its first line; false when nothing matches.
-fn jump_to_match(state: &mut ReviewState, jump: Jump) -> bool {
+/// Scrolls the diff box of a search match so the match is its first line, and returns the focus of
+/// that box; none when nothing matches.
+fn jump_to_match(state: &mut ReviewState, focus: Focus, jump: Jump) -> Option<Focus> {
     let matches = state.search_matches();
-    let here = state.diff_scroll;
+    let panes = state.diff_panes();
+    let current = focused_box(focus);
+    let here = (current, state.scroll(panes.get(current)?.stage).line);
     let target = match jump {
         Jump::FromHere => matches.iter().find(|&&m| m >= here).or(matches.first()),
         Jump::Next => matches.iter().find(|&&m| m > here).or(matches.first()),
         Jump::Previous => matches.iter().rev().find(|&&m| m < here).or(matches.last()),
     };
-    let Some(&target) = target else {
-        return false;
-    };
-    state.diff_scroll = target;
-    true
+    let &(pane, line) = target?;
+    state.scroll_mut(panes[pane].stage).line = line;
+    Some(DIFF_FOCUS[pane])
 }
 
 #[cfg(test)]

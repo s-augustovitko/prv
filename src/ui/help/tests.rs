@@ -1,6 +1,8 @@
 use super::*;
 
-use crate::app::{App, Focus, Loading, PickerState, Screen};
+use crate::app::picker::PickerState;
+use crate::app::screen::{Loading, Screen};
+use crate::app::{App, Focus};
 use crate::test_support::{TempDir, pr_ref};
 use crate::ui::test_helpers::{draw_app, local_review, reviewing};
 
@@ -94,7 +96,7 @@ fn help_uses_two_columns_on_a_short_wide_terminal() {
         .find(|line| line.contains("next / previous / go to tab"))
         .unwrap();
     assert!(
-        row.contains("next / previous match"),
+        row.contains("search the diff"),
         "two entries share a row: {row}"
     );
     let narrow = draw_app(&app, 60, 16).text();
@@ -103,7 +105,7 @@ fn help_uses_two_columns_on_a_short_wide_terminal() {
         .find(|line| line.contains("Tab  S-Tab"))
         .unwrap();
     assert!(
-        !row.contains("next / previous match"),
+        !row.contains("search the diff"),
         "two columns would not fit: {row}"
     );
 }
@@ -203,4 +205,26 @@ fn popup_hints_replace_the_key_hints() {
     app.commit_message = None;
     app.approve_prompt = Some(pr_ref());
     assert_eq!(key_hints(&app), "y: approve  any other key: cancel");
+}
+
+#[test]
+fn help_lists_the_parent_folder_key() {
+    let dir = TempDir::new();
+    for app in [reviewing(&dir), local_review(&dir, |_| {})] {
+        assert!(help_entries(&app).contains(&("f", "go to the parent folder or group")));
+    }
+}
+
+#[test]
+fn local_help_and_hints_cover_the_two_diff_boxes() {
+    let dir = TempDir::new();
+    let mut app = local_review(&dir, |_| {});
+    assert!(help_entries(&app).contains(&("h/l  ←/→", "focus file list / unstaged / staged diff")));
+    assert!(help_entries(&reviewing(&dir)).contains(&("h/l  ←/→", "focus file list / diff")));
+    app.focus = Focus::StagedDiff;
+    assert!(
+        key_hints(&app).contains("  h: back  "),
+        "{}",
+        key_hints(&app)
+    );
 }

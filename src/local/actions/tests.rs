@@ -354,3 +354,30 @@ fn an_error_without_fatal_shows_its_first_line() {
         "could not lock"
     );
 }
+
+#[test]
+fn nothing_is_staged_when_conflicts_cannot_be_listed() {
+    let runner = FakeRunner::new(vec![Err("fatal: index file corrupt"), Ok("")]);
+    let result = run_git_action(&runner, "/repo", &GitAction::Stage(paths()));
+    assert_eq!(result, Err("fatal: index file corrupt".to_string()));
+    assert_eq!(runner.args().len(), 1);
+}
+
+#[test]
+fn a_pull_does_not_start_when_conflicts_cannot_be_listed() {
+    let runner = FakeRunner::new(vec![Err("fatal: index file corrupt"), Ok("")]);
+    let result = run_git_action(&runner, "/repo", &GitAction::Pull);
+    assert_eq!(result, Err("fatal: index file corrupt".to_string()));
+    assert_eq!(runner.args().len(), 1);
+}
+
+#[test]
+fn a_failed_pull_shows_its_own_error_when_conflicts_cannot_be_listed_after_it() {
+    let runner = FakeRunner::new(vec![
+        Ok(""),
+        Err("fatal: no upstream"),
+        Err("fatal: index file corrupt"),
+    ]);
+    let result = run_git_action(&runner, "/repo", &GitAction::Pull);
+    assert_eq!(result, Err("fatal: no upstream".to_string()));
+}

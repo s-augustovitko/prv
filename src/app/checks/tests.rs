@@ -2,13 +2,14 @@ use super::*;
 
 use ratatui::crossterm::event::{KeyCode, KeyModifiers};
 
+use crate::app::App;
+use crate::app::screen::{Effect, Loading, Screen};
 use crate::app::test_helpers::{
-    app, check, loaded, local_changes, open, open_job, press, press_with, review, review_mut,
+    app, check, loaded, open, open_job, open_partly_staged, press, press_with, review, review_mut,
     sample_pr,
 };
-use crate::app::{App, Effect, Loading, Screen};
-use crate::diff::StagedSplit;
-use crate::review::{DiffLine, Row, Stage};
+use crate::review::Row;
+use crate::review::diff_layout::{DiffLine, Stage};
 use crate::store::{CachedCheck, CheckCache, Store, cache_key};
 use crate::test_support::{TempDir, config, file_with_hunks, hunk, pull_request};
 use crate::verdict::Verdict;
@@ -296,69 +297,43 @@ fn the_diff_stays_put_while_checks_finish() {
     let mut app = app(&dir);
     let jobs = open(&mut app);
     press(&mut app, KeyCode::Char('l'));
-    review_mut(&mut app).diff_scroll = 5;
-    let top = review(&app).diff_layout()[5];
+    review_mut(&mut app).diff_scroll.line = 5;
+    let top = review(&app).diff_panes()[0].lines[5];
     check(&mut app, &jobs[0], Ok(0.1));
     let state = review(&app);
     assert_eq!(
-        state.diff_layout()[state.diff_scroll],
+        state.diff_panes()[0].lines[state.diff_scroll.line],
         top,
         "the marker above went away"
     );
-    assert_eq!(state.diff_scroll, 4);
+    assert_eq!(state.diff_scroll.line, 4);
 }
 
-/// Opens the sample as local changes with `src/a.rs` and `src/b.rs` partly staged; the one
-/// change of `src/b.rs` is half staged, so its marker shows in both sections.
-fn open_partly_staged(app: &mut App) -> Vec<HunkJob> {
-    let mut changes = local_changes(&[]);
-    let a_split = StagedSplit {
-        staged: vec![hunk("@@ -1 +1 @@", &["-a", "+b"])],
-        unstaged: vec![hunk("@@ -9 +9 @@", &["+c"])],
-    };
-    let b_split = StagedSplit {
-        staged: vec![hunk("@@ -1 +1 @@", &["+d"])],
-        unstaged: vec![hunk("@@ -1 +1 @@", &["+d"])],
-    };
-    changes.split_hunks = HashMap::from([
-        ("src/a.rs".to_string(), a_split),
-        ("src/b.rs".to_string(), b_split),
-    ]);
-    match app.handle_message(loaded(app, Ok(changes))).as_slice() {
-        [Effect::CheckHunks { jobs }, Effect::WatchFiles { .. }] => jobs.clone(),
-        effects => panic!("unexpected effects: {effects:?}"),
-    }
-}
-
-/// Selects the row `row` and scrolls the diff so `line` is at the top.
-fn scroll_to(app: &mut App, row: &Row, line: DiffLine) {
+/// Selects the row `row` and scrolls the staged or unstaged box so `line` is at the top.
+fn scroll_to(app: &mut App, row: &Row, side: Stage, line: DiffLine) {
     let state = review_mut(app);
     state.selected = state.rows().iter().position(|each| each == row).unwrap();
-    state.diff_scroll = state
-        .diff_layout()
+    let index = box_lines(state, side)
         .iter()
         .position(|&each| each == line)
         .unwrap();
+    state.scroll_mut(Some(side)).line = index;
 }
 
-fn top_line(app: &App) -> DiffLine {
+fn box_lines(state: &ReviewState, side: Stage) -> Vec<DiffLine> {
+    let mut panes = state.diff_panes().into_iter();
+    panes
+        .find(|pane| pane.stage == Some(side))
+        .map_or_else(Vec::new, |pane| pane.lines)
+}
+
+fn top_line(app: &App, side: Stage) -> DiffLine {
     let state = review(app);
-    state.diff_layout()[state.diff_scroll]
+    box_lines(state, side)[state.scroll(Some(side)).line]
 }
 
 #[test]
-fn the_diff_stays_on_a_note_shown_under_both_sections_while_checks_finish() {
-    let dir = TempDir::new();
-    let mut app = app(&dir);
-    let jobs = open_partly_staged(&mut app);
-    let staged_note = DiffLine::StageMarker(1, Stage::Staged, 0, 0);
-    scroll_to(&mut app, &Row::File(1), staged_note);
-    check(&mut app, &jobs[0], Ok(0.1));
-    assert_eq!(top_line(&app), staged_note);
-}
-
-#[test]
-fn the_diff_stays_on_the_second_file_of_a_folder_while_checks_finish() {
+fn both_boxes_stay_put_while_checks_finish() {
     let dir = TempDir::new();
     let mut app = app(&dir);
     let jobs = open_partly_staged(&mut app);
@@ -366,14 +341,15 @@ fn the_diff_stays_on_the_second_file_of_a_folder_while_checks_finish() {
         group: None,
         path: "src".to_string(),
     };
-    let title = DiffLine::StageTitle(1, Stage::Unstaged);
-    scroll_to(&mut app, &folder, title);
-    check(&mut app, &jobs[2], Ok(0.1));
-    assert_eq!(top_line(&app), title);
+    let unstaged = DiffLine::Separator(1);
+    let staged = DiffLine::StageMarker(1, Stage::Staged, 0, 0);
+    scroll_to(&mut app, &folder, Stage::Unstaged, unstaged);
+    scroll_to(&mut app, &folder, Stage::Staged, staged);
     check(&mut app, &jobs[0], Ok(0.99));
     check(&mut app, &jobs[1], Ok(0.99));
     assert_eq!(review(&app).selected_files(), [1], "src/a.rs left the tab");
-    assert_eq!(top_line(&app), title);
+    assert_eq!(top_line(&app, Stage::Unstaged), unstaged);
+    assert_eq!(top_line(&app, Stage::Staged), staged);
 }
 
 #[test]

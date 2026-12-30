@@ -5,8 +5,6 @@ use std::time::Instant;
 use ratatui::crossterm::event::KeyEvent;
 use ratatui::layout::Rect;
 
-use crate::layout::{inside_border, review_areas, screen_areas, window_start};
-
 use crate::check::CheckProvider;
 use crate::config::Config;
 use crate::github::PullRequest;
@@ -22,19 +20,17 @@ mod groups;
 mod keys;
 mod mouse;
 mod navigation;
-mod picker;
-mod screen;
+pub mod picker;
+pub mod screen;
 mod search;
 #[cfg(test)]
 mod test_helpers;
-
-pub use picker::PickerState;
-pub use screen::{Effect, Loading, Screen};
 
 use actions::Busy;
 use checks::note_cache_use;
 use groups::saved_groups;
 use navigation::keep_view;
+use screen::{Effect, Loading, Screen};
 
 const REFRESHING: &str = "Refreshing…";
 const GH_NEEDED: &str = "gh is needed to review PRs; prv . works without it";
@@ -42,8 +38,14 @@ const GH_NEEDED: &str = "gh is needed to review PRs; prv . works without it";
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Focus {
     Files,
+    /// The diff, or its top box when it has two.
     Diff,
+    /// The bottom box of a diff split into unstaged and staged changes.
+    StagedDiff,
 }
+
+/// The focus of each box of the diff, from top to bottom.
+pub const DIFF_FOCUS: [Focus; 2] = [Focus::Diff, Focus::StagedDiff];
 
 pub struct App {
     pub screen: Screen,
@@ -181,26 +183,6 @@ impl App {
         effects
     }
 
-    /// Scrolls the list so the selected row stays on screen.
-    fn follow_selection(&mut self) {
-        let body = screen_areas(self.size).body;
-        match &mut self.screen {
-            Screen::Picker(picker) => {
-                let height = usize::from(inside_border(body).height);
-                let rows = picker.visible().len();
-                picker.list_offset =
-                    window_start(picker.list_offset, picker.selected, height, rows);
-            }
-            Screen::Review(state) => {
-                let list = review_areas(body, &state.tab_titles()).list;
-                let height = usize::from(inside_border(list).height);
-                let rows = state.rows().len();
-                state.list_offset = window_start(state.list_offset, state.selected, height, rows);
-            }
-            Screen::Loading(_) | Screen::Failed(_) => {}
-        }
-    }
-
     fn message(&mut self, msg: WorkerMessage) -> Vec<Effect> {
         if let WorkerMessage::PrLoaded { request, .. } = msg {
             self.reload_landed(request);
@@ -258,7 +240,7 @@ impl App {
         let generation = self.next_generation();
         let pr_key = pr.source.key();
         self.store.touch_pr(&pr_key);
-        let marks = self.store.load_marks(&pr_key);
+        let marks = self.load_marks(&pr.source);
         let failed = self.failed_checks(&pr.source);
         let classified = self.classify(&pr.files, generation, &failed);
         note_cache_use(&mut self.cache, &classified.cached_keys);

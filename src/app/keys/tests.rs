@@ -5,12 +5,15 @@ use std::sync::atomic::Ordering;
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
+use crate::app::Focus;
+use crate::app::screen::{Effect, Loading, Screen};
 use crate::app::test_helpers::{
-    app, grouped, groups_reply, loaded, open, press, press_with, review, review_mut, sample_pr,
+    app, grouped, groups_reply, loaded, local_changes, open, open_partly_staged, press, press_with,
+    review, review_mut, sample_pr,
 };
-use crate::app::{Effect, Focus, Loading, Screen};
 use crate::github::source::PrArg;
 use crate::review::Row;
+use crate::review::diff_panes::Scroll;
 use crate::test_support::{TempDir, pr_ref};
 use crate::worker::WorkerMessage;
 
@@ -188,19 +191,19 @@ fn angle_brackets_scroll_sideways_within_the_longest_line() {
     let mut app = app(&dir);
     open(&mut app);
     press(&mut app, KeyCode::Char('>'));
-    assert_eq!(review(&app).diff_hscroll, HSCROLL_STEP);
+    assert_eq!(review(&app).diff_scroll.column, 8);
     press(&mut app, KeyCode::Char('>'));
-    let last_column = review(&app).diff_width() - 1;
+    let last_column = review(&app).diff_width(&review(&app).diff_panes()[0].lines) - 1;
     assert_eq!(
-        review(&app).diff_hscroll,
+        review(&app).diff_scroll.column,
         last_column,
         "the widest line is 11 columns"
     );
     press(&mut app, KeyCode::Char('>'));
-    assert_eq!(review(&app).diff_hscroll, last_column);
+    assert_eq!(review(&app).diff_scroll.column, last_column);
     press(&mut app, KeyCode::Char('<'));
     press(&mut app, KeyCode::Char('<'));
-    assert_eq!(review(&app).diff_hscroll, 0);
+    assert_eq!(review(&app).diff_scroll.column, 0);
 }
 
 #[test]
@@ -265,4 +268,123 @@ fn esc_while_local_changes_load_goes_back_to_the_pr_list() {
     let mut app = app(&dir);
     app.start(Some(PrArg::Local));
     assert_eq!(press(&mut app, KeyCode::Esc), [Effect::ListPrs]);
+}
+
+#[test]
+fn f_selects_the_parent_folder_then_the_one_above() {
+    let dir = TempDir::new();
+    let mut app = app(&dir);
+    open(&mut app);
+    review_mut(&mut app).selected = 3;
+    app.focus = Focus::Diff;
+    for (want, name) in [(1, "src"), (0, "/"), (0, "/ has no parent")] {
+        press(&mut app, KeyCode::Char('f'));
+        assert_eq!(review(&app).selected, want, "{name}");
+        assert_eq!(app.focus, Focus::Files, "{name}");
+    }
+}
+
+#[test]
+fn f_goes_from_a_top_level_file_to_the_root() {
+    let dir = TempDir::new();
+    let mut app = app(&dir);
+    open(&mut app);
+    review_mut(&mut app).selected = 4;
+    press(&mut app, KeyCode::Char('f'));
+    assert_eq!(review(&app).selected, 0, "not the src folder above it");
+}
+
+#[test]
+fn f_stops_at_the_group_of_the_file() {
+    let dir = TempDir::new();
+    let mut app = app(&dir);
+    open(&mut app);
+    press(&mut app, KeyCode::Char('g'));
+    app.handle_message(grouped(&app, Ok(groups_reply())));
+    press(&mut app, KeyCode::End);
+    let file = review(&app).selected;
+    for _ in 0..3 {
+        press(&mut app, KeyCode::Char('f'));
+    }
+    let state = review(&app);
+    assert!(state.selected > 0 && state.selected < file);
+    assert_eq!(state.rows()[state.selected], Row::GroupHeading(1));
+}
+
+#[test]
+fn f_does_nothing_in_an_empty_tab() {
+    let dir = TempDir::new();
+    let mut app = app(&dir);
+    open(&mut app);
+    press(&mut app, KeyCode::Char('4'));
+    assert_eq!(press(&mut app, KeyCode::Char('f')), Vec::new());
+    assert_eq!(review(&app).selected, 0);
+}
+
+#[test]
+fn h_and_l_step_through_the_unstaged_and_staged_boxes() {
+    let dir = TempDir::new();
+    let mut app = app(&dir);
+    open_partly_staged(&mut app);
+    for (key, want) in [
+        ('l', Focus::Diff),
+        ('l', Focus::StagedDiff),
+        ('l', Focus::StagedDiff),
+        ('h', Focus::Diff),
+        ('h', Focus::Files),
+        ('h', Focus::Files),
+    ] {
+        press(&mut app, KeyCode::Char(key));
+        assert_eq!(app.focus, want, "after {key}");
+    }
+}
+
+#[test]
+fn l_stays_on_the_only_box_of_the_diff() {
+    let dir = TempDir::new();
+    let mut app = app(&dir);
+    open(&mut app);
+    press(&mut app, KeyCode::Char('l'));
+    press(&mut app, KeyCode::Char('l'));
+    assert_eq!(app.focus, Focus::Diff);
+}
+
+#[test]
+fn each_box_scrolls_on_its_own() {
+    let dir = TempDir::new();
+    let mut app = app(&dir);
+    open_partly_staged(&mut app);
+    app.focus = Focus::StagedDiff;
+    press(&mut app, KeyCode::Char('j'));
+    press(&mut app, KeyCode::Char('>'));
+    let staged = Scroll { line: 1, column: 8 };
+    let state = review(&app);
+    assert_eq!(
+        (state.diff_scroll, state.staged_scroll),
+        (Scroll::default(), staged)
+    );
+    press(&mut app, KeyCode::Char('h'));
+    press(&mut app, KeyCode::Char('j'));
+    press(&mut app, KeyCode::Char('j'));
+    let unstaged = Scroll { line: 2, column: 0 };
+    let state = review(&app);
+    assert_eq!((state.diff_scroll, state.staged_scroll), (unstaged, staged));
+    press(&mut app, KeyCode::Char('h'));
+    press(&mut app, KeyCode::Char('j'));
+    let state = review(&app);
+    assert_eq!(
+        (state.diff_scroll, state.staged_scroll),
+        (Scroll::default(), Scroll::default()),
+        "another row starts at the top"
+    );
+}
+
+#[test]
+fn focus_moves_up_when_the_staged_box_goes_away() {
+    let dir = TempDir::new();
+    let mut app = app(&dir);
+    open_partly_staged(&mut app);
+    app.focus = Focus::StagedDiff;
+    app.handle_message(loaded(&app, Ok(local_changes(&[]))));
+    assert_eq!(app.focus, Focus::Diff);
 }

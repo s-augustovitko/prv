@@ -1,8 +1,9 @@
 use std::collections::HashSet;
 
 use crate::diff::FileContent;
+use crate::review::marks::ReviewProgress;
 use crate::review::test_helpers::{BINARY, CODE, UNIT, state, state_with};
-use crate::review::{MarkKind, ReviewProgress, Row, Tab};
+use crate::review::{MarkKind, Row, Tab};
 use crate::store::FileMarks;
 use crate::test_support::{group, hunk};
 use crate::verdict::Verdict;

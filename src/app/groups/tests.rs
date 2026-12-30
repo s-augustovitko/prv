@@ -3,11 +3,12 @@ use std::collections::HashSet;
 
 use ratatui::crossterm::event::KeyCode;
 
+use crate::app::App;
+use crate::app::screen::{Effect, Screen};
 use crate::app::test_helpers::{
     app, check, group_names, grouped, groups_reply, loaded, open, press, review, review_mut,
     sample_pr,
 };
-use crate::app::{App, Effect, Screen};
 use crate::diff::FileContent;
 use crate::github::source::Source;
 use crate::review::Row;

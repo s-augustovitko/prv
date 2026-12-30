@@ -16,7 +16,7 @@ pub(super) fn groups_from_api(config: &OpenAiConfig, prompt: &str) -> Result<Vec
     groups_in_answer(&answer)
 }
 
-/// The first `{"groups": [...]}` object in a model's answer.
+/// The last `{"groups": [...]}` object in a model's answer.
 fn groups_in_answer(answer: &str) -> Result<Vec<Group>, String> {
     #[derive(Deserialize)]
     struct Answer {

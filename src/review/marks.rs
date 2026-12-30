@@ -50,7 +50,7 @@ impl ReviewState {
     }
 
     /// Local changes only: some of the file's changes are staged and some not.
-    fn is_partly_staged(&self, file: usize) -> bool {
+    pub(super) fn is_partly_staged(&self, file: usize) -> bool {
         self.pr.partly_staged.contains(&self.pr.files[file].path)
     }
 

@@ -4,7 +4,10 @@ use crate::github::source::Source;
 use crate::local::actions::GitAction;
 use crate::review::Tab;
 
-use super::navigation::{Move, move_in_review, next_tab, select_row, show_tab};
+use super::navigation::{
+    Move, move_in_review, next_focus, next_tab, parent_row, previous_focus, scroll_sideways,
+    select_row, show_tab,
+};
 use super::screen::{Effect, Loading, Screen};
 use super::search::Jump;
 use super::{App, Focus, REFRESHING};
@@ -15,7 +18,7 @@ const NO_PAGE_TO_OPEN: &str = "Local changes have no page to open";
 
 const PAGE: isize = 10;
 
-const HSCROLL_STEP: usize = 8;
+const HSCROLL_STEP: isize = 8;
 
 impl App {
     pub(super) fn key(&mut self, key: KeyEvent) -> Vec<Effect> {
@@ -90,21 +93,16 @@ impl App {
             _ if shift_tab => show_tab(state, next_tab(state.tab, -1)),
             KeyCode::Tab => show_tab(state, next_tab(state.tab, 1)),
             KeyCode::Char(c @ '1'..='5') => show_tab(state, Tab::ALL[c as usize - '1' as usize]),
-            KeyCode::Char('h') | KeyCode::Left => self.focus = Focus::Files,
-            KeyCode::Char('l') | KeyCode::Right => self.focus = Focus::Diff,
+            KeyCode::Char('h') | KeyCode::Left => self.focus = previous_focus(focus),
+            KeyCode::Char('l') | KeyCode::Right => self.focus = next_focus(focus),
             KeyCode::Char('j') | KeyCode::Down => move_in_review(state, focus, Move::By(1)),
             KeyCode::Char('k') | KeyCode::Up => move_in_review(state, focus, Move::By(-1)),
             KeyCode::PageDown => move_in_review(state, focus, Move::By(PAGE)),
             KeyCode::PageUp => move_in_review(state, focus, Move::By(-PAGE)),
             KeyCode::Home => move_in_review(state, focus, Move::Start),
             KeyCode::End => move_in_review(state, focus, Move::End),
-            KeyCode::Char('>') => {
-                let last_column = state.diff_width().saturating_sub(1);
-                state.diff_hscroll = (state.diff_hscroll + HSCROLL_STEP).min(last_column);
-            }
-            KeyCode::Char('<') => {
-                state.diff_hscroll = state.diff_hscroll.saturating_sub(HSCROLL_STEP);
-            }
+            KeyCode::Char('>') => scroll_sideways(state, focus, HSCROLL_STEP),
+            KeyCode::Char('<') => scroll_sideways(state, focus, -HSCROLL_STEP),
             KeyCode::Char(' ') => return self.toggle_mark(),
             KeyCode::Char('C') => self.open_commit_popup(),
             KeyCode::Char('p') => return self.run_git(GitAction::Pull),
@@ -126,6 +124,12 @@ impl App {
                 None if state.pr().source.is_local() => self.status = ALL_STAGED.into(),
                 None => self.status = ALL_REVIEWED.into(),
             },
+            KeyCode::Char('f') => {
+                if let Some(row) = parent_row(state) {
+                    select_row(state, row);
+                    self.focus = Focus::Files;
+                }
+            }
             KeyCode::Char('o') => match &state.pr().source {
                 Source::Pr(pr) => return vec![Effect::OpenInBrowser(pr.clone())],
                 Source::Local(_) => self.status = NO_PAGE_TO_OPEN.into(),

@@ -1,3 +1,4 @@
+use crate::api_client::http_agent;
 use crate::check::{NOOP_CRITERION, QUESTION_INSTRUCTIONS, REAL_CRITERION};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -17,8 +18,8 @@ fn request_body(model: &str, path: &str, hunk_text: &str) -> Value {
     })
 }
 
-/// Extracts P(no-op) from a System One response, or the user-facing error for it.
-fn parse_probability(status: u16, body: &str) -> Result<f64, String> {
+/// Extracts P(no-op) from the System One response of `model`, or the user-facing error for it.
+fn parse_probability(model: &str, status: u16, body: &str) -> Result<f64, String> {
     let json: Option<Value> = serde_json::from_str(body).ok();
     match status {
         200 => json
@@ -26,7 +27,9 @@ fn parse_probability(status: u16, body: &str) -> Result<f64, String> {
             .ok_or_else(|| UNEXPECTED_RESPONSE.to_string()),
         401 => Err("Ollama: invalid or missing API key".to_string()),
         402 => Err("Ollama Cloud: a paid plan or credits are required".to_string()),
-        404 => Err("Ollama: model not found (run `ollama pull clef`)".to_string()),
+        404 => Err(format!(
+            "Ollama: model not found (run `ollama pull {model}`)"
+        )),
         _ => {
             let detail = json
                 .and_then(|j| j["error"].as_str().map(str::to_string))
@@ -57,13 +60,8 @@ pub struct DecisionClient {
 
 impl DecisionClient {
     pub fn new(host: &str, api_key: &str, model: &str, timeout: Duration) -> DecisionClient {
-        let agent = ureq::Agent::config_builder()
-            .timeout_global(Some(timeout))
-            .http_status_as_error(false)
-            .build()
-            .into();
         DecisionClient {
-            agent,
+            agent: http_agent(timeout),
             host: host.trim_end_matches('/').to_string(),
             api_key: api_key.to_string(),
             model: model.to_string(),
@@ -84,7 +82,7 @@ impl DecisionClient {
             .body_mut()
             .read_to_string()
             .map_err(|e| format!("Ollama sent an incomplete response: {e}"))?;
-        parse_probability(status, &body)
+        parse_probability(&self.model, status, &body)
     }
 }
 

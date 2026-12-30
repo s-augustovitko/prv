@@ -8,7 +8,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 use std::time::Duration;
 
-use crate::app::Effect;
+use crate::app::screen::Effect;
 use crate::config::Config;
 use crate::diff::{FileContent, FileDiff, Hunk};
 use crate::github::source::{PrRef, Source};

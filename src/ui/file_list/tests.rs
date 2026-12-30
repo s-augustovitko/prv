@@ -4,9 +4,11 @@ use super::*;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier};
 
-use crate::app::{Focus, Screen};
+use crate::app::Focus;
+use crate::app::screen::Screen;
 use crate::layout::{review_areas, screen_areas};
-use crate::review::{Row, Tab, TreeRow};
+use crate::review::file_tree::TreeRow;
+use crate::review::{Row, Tab};
 use crate::test_support::{TempDir, group};
 use crate::ui::test_helpers::{
     app, draw_app, grouped, local_review, review_state_ref, review_state_with, reviewing, state_mut,

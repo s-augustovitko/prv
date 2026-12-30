@@ -67,3 +67,6 @@ fn openai(
         timeout,
     })
 }
+
+#[cfg(test)]
+mod tests;

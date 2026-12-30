@@ -51,7 +51,7 @@ fn run(runner: &dyn CommandRunner, root: &str, action: &GitAction) -> Result<Str
 }
 
 fn stage(runner: &dyn CommandRunner, root: &str, paths: &[String]) -> Result<String, String> {
-    if let Some(path) = with_conflict_markers(runner, root, paths) {
+    if let Some(path) = with_conflict_markers(runner, root, paths)? {
         return Err(format!("Resolve the conflict in {path} first"));
     }
     let args = ["update-index", "--add", "--remove", "-z", "--stdin"];
@@ -96,10 +96,12 @@ fn commit(runner: &dyn CommandRunner, root: &str, message: &str) -> Result<Strin
 }
 
 fn pull(runner: &dyn CommandRunner, root: &str) -> Result<String, String> {
-    let conflicts_before = !unmerged_paths(runner, root).is_empty();
+    let conflicts_before = !unmerged_paths(runner, root)?.is_empty();
     if let Err(error) = git(runner, root, &["pull", "--no-edit"]) {
         // Git tells about conflicts on stdout, which is lost when stderr has text.
-        if conflicts_before || unmerged_paths(runner, root).is_empty() {
+        let stopped_on_conflicts =
+            !conflicts_before && unmerged_paths(runner, root).is_ok_and(|paths| !paths.is_empty());
+        if !stopped_on_conflicts {
             return Err(error);
         }
         if ref_exists(runner, root, "REBASE_HEAD") {
@@ -116,13 +118,14 @@ fn with_conflict_markers<'a>(
     runner: &dyn CommandRunner,
     root: &str,
     paths: &'a [String],
-) -> Option<&'a str> {
-    let unmerged = unmerged_paths(runner, root);
-    paths
+) -> Result<Option<&'a str>, String> {
+    let unmerged = unmerged_paths(runner, root)?;
+    let unresolved = paths
         .iter()
         .filter(|path| unmerged.contains(*path))
         .find(|path| has_conflict_markers(&Path::new(root).join(path)))
-        .map(String::as_str)
+        .map(String::as_str);
+    Ok(unresolved)
 }
 
 /// Whether the file has a line starting with `<<<<<<<` and one starting with `>>>>>>>`; a file

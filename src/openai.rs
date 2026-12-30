@@ -3,6 +3,7 @@ use std::time::Duration;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use crate::api_client::{api_key_state, http_agent};
 use crate::decision::first_line;
 
 /// A server with the `OpenAI` chat completions API, like `OpenAI`, `OpenRouter`, Gemini or a
@@ -20,14 +21,9 @@ pub struct OpenAiConfig {
 /// Shows whether an API key is set without showing the key.
 impl std::fmt::Debug for OpenAiConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let api_key = if self.api_key.is_empty() {
-            "empty"
-        } else {
-            "set"
-        };
         f.debug_struct("OpenAiConfig")
             .field("url", &self.url)
-            .field("api_key", &api_key)
+            .field("api_key", &api_key_state(&self.api_key))
             .field("model", &self.model)
             .field("timeout", &self.timeout)
             .finish()
@@ -62,12 +58,7 @@ pub fn ask_for_json(
 
 /// Sends `request` and returns the status and body of the answer.
 fn post(config: &OpenAiConfig, asker: &Asker, request: &Value) -> Result<(u16, String), String> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(config.timeout))
-        .http_status_as_error(false)
-        .build()
-        .into();
-    let mut post = agent.post(format!("{}/chat/completions", config.url));
+    let mut post = http_agent(config.timeout).post(format!("{}/chat/completions", config.url));
     if !config.api_key.is_empty() {
         post = post.header("Authorization", format!("Bearer {}", config.api_key));
     }

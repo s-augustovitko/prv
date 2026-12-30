@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -84,14 +85,15 @@ impl Store {
         Store { dir }
     }
 
-    pub fn load_marks(&self, pr_key: &str) -> Marks {
-        load_json(&self.pr_path("marks", pr_key))
+    /// The marks saved for a PR, none when there are none yet, or why they cannot be read.
+    pub fn load_marks(&self, pr_key: &str) -> Result<Marks, String> {
+        read_json(&self.pr_path("marks", pr_key))
     }
 
     /// Writes `changes` over the marks on disk, so marks another prv window saved for other
-    /// files of the same PR are kept.
+    /// files of the same PR are kept. Marks that cannot be read are never overwritten.
     pub fn save_marks(&self, pr_key: &str, changes: &Marks) -> Result<(), String> {
-        let mut marks = self.load_marks(pr_key);
+        let mut marks = self.load_marks(pr_key)?;
         marks.extend(changes.clone());
         save_json(&self.pr_path("marks", pr_key), &marks)
     }
@@ -173,11 +175,22 @@ impl Store {
     }
 }
 
+/// Like `read_json`, but a file that cannot be read has nothing saved: only for answers that can
+/// be asked again.
 fn load_json<T: DeserializeOwned + Default>(path: &Path) -> T {
-    fs::read_to_string(path)
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default()
+    read_json(path).unwrap_or_default()
+}
+
+/// The value saved at `path`, or the default when there is no file yet.
+fn read_json<T: DeserializeOwned + Default>(path: &Path) -> Result<T, String> {
+    let cannot_read = |error: &dyn std::fmt::Display| {
+        format!("cannot read {} (fix or delete it): {error}", path.display())
+    };
+    match fs::read_to_string(path) {
+        Ok(text) => serde_json::from_str(&text).map_err(|error| cannot_read(&error)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(T::default()),
+        Err(error) => Err(cannot_read(&error)),
+    }
 }
 
 fn save_json<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {

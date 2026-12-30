@@ -125,14 +125,16 @@ pub(super) fn index_only_changes(files: &[FileDiff], unstaged: &HashSet<&str>) -
 }
 
 /// The paths git has in conflict, in a merge, rebase or pull that stopped on them.
-pub(super) fn unmerged_paths(runner: &dyn CommandRunner, root: &str) -> HashSet<String> {
+pub(super) fn unmerged_paths(
+    runner: &dyn CommandRunner,
+    root: &str,
+) -> Result<HashSet<String>, String> {
     let listing = git(
         runner,
         root,
         &["diff", "--name-only", "-z", "--diff-filter=U"],
-    )
-    .unwrap_or_default();
-    nul_separated(&listing).map(str::to_string).collect()
+    )?;
+    Ok(nul_separated(&listing).map(str::to_string).collect())
 }
 
 #[cfg(test)]

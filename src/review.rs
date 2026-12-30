@@ -7,16 +7,14 @@ use crate::grouping::Group;
 use crate::store::Marks;
 use crate::verdict::Verdict;
 
-mod diff_layout;
-mod file_tree;
-mod marks;
+pub mod diff_layout;
+pub mod diff_panes;
+pub mod file_tree;
+pub mod marks;
 #[cfg(test)]
 mod test_helpers;
 
-pub use diff_layout::{DiffLine, Stage};
-pub use file_tree::TreeRow;
-pub use marks::ReviewProgress;
-
+use diff_panes::Scroll;
 use marks::file_hash;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -96,8 +94,9 @@ pub struct ReviewState {
     pub grouping_running: bool,
     pub tab: Tab,
     pub selected: usize,
-    pub diff_scroll: usize,
-    pub diff_hscroll: usize,
+    /// The scroll of the PR's diff, or of the unstaged local changes.
+    pub diff_scroll: Scroll,
+    pub staged_scroll: Scroll,
     /// Text searched for in the diff with `/`.
     pub search: String,
     /// First visible row of the file list.
@@ -140,8 +139,8 @@ impl ReviewState {
             grouping_running: false,
             tab: Tab::Changes,
             selected: 0,
-            diff_scroll: 0,
-            diff_hscroll: 0,
+            diff_scroll: Scroll::default(),
+            staged_scroll: Scroll::default(),
             search: String::new(),
             list_offset: 0,
         }

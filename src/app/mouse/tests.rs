@@ -2,11 +2,12 @@ use ratatui::crossterm::event::KeyCode;
 
 use std::time::{Duration, Instant};
 
+use crate::app::screen::Effect;
 use crate::app::test_helpers::{
-    app, check, clickable, grouped, groups_reply, loaded, local_changes, open, picker, picker_mut,
-    picking, press, review, review_mut, tab_column,
+    app, check, clickable, grouped, groups_reply, loaded, local_changes, open, open_partly_staged,
+    picker, picker_mut, picking, press, review, review_mut, tab_column,
 };
-use crate::app::{App, Effect, Focus};
+use crate::app::{App, Focus};
 use crate::github::source::PrArg;
 use crate::local::actions::GitAction;
 use crate::review::MarkKind;
@@ -45,11 +46,11 @@ fn clicking_a_row_focuses_the_list_and_selects_it() {
     open(&mut app);
     clickable(&mut app);
     app.focus = Focus::Diff;
-    review_mut(&mut app).diff_scroll = 4;
+    review_mut(&mut app).diff_scroll.line = 4;
     click(&mut app, 5, 5);
     assert_eq!(app.focus, Focus::Files);
     assert_eq!(review(&app).selected, 2);
-    assert_eq!(review(&app).diff_scroll, 0);
+    assert_eq!(review(&app).diff_scroll.line, 0);
 }
 
 #[test]
@@ -176,7 +177,10 @@ fn wheel_moves_the_list_or_scrolls_the_diff_under_the_mouse() {
     app.handle_wheel(5, 5, 1);
     assert_eq!(review(&app).selected, 3);
     app.handle_wheel(30, 5, 1);
-    assert_eq!(review(&app).diff_scroll, review(&app).diff_line_count() - 1);
+    assert_eq!(
+        review(&app).diff_scroll.line,
+        review(&app).diff_panes()[0].lines.len() - 1
+    );
     app.handle_wheel(70, 20, 1);
     assert_eq!(review(&app).selected, 3, "outside both panels");
     assert_eq!(app.focus, Focus::Files, "the wheel never moves focus");
@@ -343,4 +347,23 @@ fn a_list_change_between_two_clicks_does_not_toggle_the_neighbor() {
     assert_eq!(review(&app).selected, 1);
     assert!(!review(&app).is_reviewed(0, MarkKind::Real));
     assert!(!review(&app).is_reviewed(1, MarkKind::Real));
+}
+
+#[test]
+fn clicks_and_the_wheel_reach_the_box_under_the_mouse() {
+    let dir = TempDir::new();
+    let mut app = app(&dir);
+    open_partly_staged(&mut app);
+    clickable(&mut app);
+    click(&mut app, 40, 10);
+    assert_eq!(app.focus, Focus::StagedDiff);
+    click(&mut app, 40, 4);
+    assert_eq!(app.focus, Focus::Diff);
+    app.handle_wheel(40, 10, 1);
+    let state = review(&app);
+    assert_eq!((state.diff_scroll.line, state.staged_scroll.line), (0, 3));
+    assert_eq!(app.focus, Focus::Diff, "the wheel never moves focus");
+    app.handle_wheel(40, 4, 1);
+    let state = review(&app);
+    assert_eq!((state.diff_scroll.line, state.staged_scroll.line), (3, 3));
 }

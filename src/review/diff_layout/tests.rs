@@ -1,8 +1,12 @@
 use std::collections::HashMap;
 
 use crate::diff::{FileContent, StagedSplit};
-use crate::review::test_helpers::{BINARY, CODE, FORMATTING, FUNCTIONAL, UNIT, state, state_with};
-use crate::review::{DiffLine, ReviewState, Stage, Tab};
+use crate::review::Tab;
+use crate::review::diff_layout::{DiffLine, Stage};
+use crate::review::test_helpers::{
+    BINARY, CODE, FORMATTING, FUNCTIONAL, UNIT, boxes, partly_staged_state, split_state, state,
+    state_with,
+};
 use crate::test_support::{group, hunk};
 use crate::verdict::Verdict;
 
@@ -10,13 +14,21 @@ use crate::verdict::Verdict;
 fn diff_line_count_adds_the_note_headers_and_markers() {
     let mut state = state();
     state.selected = 2;
-    assert_eq!(state.diff_line_count(), 4, "note + header + 2 lines");
+    assert_eq!(
+        state.diff_panes()[0].lines.len(),
+        4,
+        "note + header + 2 lines"
+    );
     state.tab = Tab::Functional;
-    assert_eq!(state.diff_line_count(), 3, "header + line + marker");
+    assert_eq!(
+        state.diff_panes()[0].lines.len(),
+        3,
+        "header + line + marker"
+    );
     state.tab = Tab::NoOps;
     state.selected = 3;
     assert_eq!(
-        state.diff_line_count(),
+        state.diff_panes()[0].lines.len(),
         3,
         "header + 2 lines, no marker for a sure no-op"
     );
@@ -26,9 +38,9 @@ fn diff_line_count_adds_the_note_headers_and_markers() {
 fn diff_line_count_is_one_for_files_without_hunks_and_zero_without_a_file() {
     let mut state = state();
     state.selected = 3;
-    assert_eq!(state.diff_line_count(), 1);
+    assert_eq!(state.diff_panes()[0].lines.len(), 1);
     state.selected = 99;
-    assert_eq!(state.diff_line_count(), 0);
+    assert_eq!(state.diff_panes()[0].lines.len(), 0);
 }
 
 #[test]
@@ -37,11 +49,11 @@ fn selected_group_counts_a_separator_per_file() {
     state.groups = Some(vec![group("All", &["src/a.rs", "logo.png"])]);
     assert!(state.group_or_folder_selected());
     assert_eq!(state.selected_files(), [CODE, BINARY]);
-    assert_eq!(state.diff_line_count(), 1 + 4 + 1 + 1);
+    assert_eq!(state.diff_panes()[0].lines.len(), 1 + 4 + 1 + 1);
     state.selected = 2;
     assert!(!state.group_or_folder_selected());
     assert_eq!(state.selected_files(), [CODE]);
-    assert_eq!(state.diff_line_count(), 4);
+    assert_eq!(state.diff_panes()[0].lines.len(), 4);
 }
 
 #[test]
@@ -50,7 +62,7 @@ fn selected_folder_counts_a_separator_per_file() {
     state.selected = 1;
     assert!(state.group_or_folder_selected());
     assert_eq!(state.selected_files(), [CODE]);
-    assert_eq!(state.diff_line_count(), 1 + 4);
+    assert_eq!(state.diff_panes()[0].lines.len(), 1 + 4);
 }
 
 #[test]
@@ -58,7 +70,7 @@ fn selected_root_shows_every_file_of_the_tab_with_a_separator_each() {
     let state = state();
     assert!(state.group_or_folder_selected());
     assert_eq!(state.selected_files(), [CODE, BINARY]);
-    assert_eq!(state.diff_line_count(), 1 + 4 + 1 + 1);
+    assert_eq!(state.diff_panes()[0].lines.len(), 1 + 4 + 1 + 1);
 }
 
 #[test]
@@ -84,7 +96,7 @@ fn diff_layout_lists_every_line_in_order() {
     let mut state = state();
     state.selected = 2;
     assert_eq!(
-        state.diff_layout(),
+        state.diff_panes()[0].lines,
         [
             DiffLine::HiddenNote(1),
             DiffLine::Header(CODE, 0),
@@ -94,7 +106,7 @@ fn diff_layout_lists_every_line_in_order() {
     );
     state.tab = Tab::Functional;
     assert_eq!(
-        state.diff_layout(),
+        state.diff_panes()[0].lines,
         [
             DiffLine::Header(FUNCTIONAL, 0),
             DiffLine::Body(FUNCTIONAL, 0, 0),
@@ -107,7 +119,7 @@ fn diff_layout_lists_every_line_in_order() {
 fn diff_layout_of_a_group_has_separators_and_descriptions() {
     let mut state = state();
     state.groups = Some(vec![group("All", &["src/a.rs", "logo.png"])]);
-    let layout = state.diff_layout();
+    let layout = &state.diff_panes()[0].lines;
     assert_eq!(layout[0], DiffLine::Separator(CODE));
     assert_eq!(
         layout[5..],
@@ -134,13 +146,13 @@ fn only_paths_headers_and_hunk_lines_are_searchable() {
 fn search_matches_ignore_case() {
     let mut state = state();
     state.selected = 2;
-    assert_eq!(state.search_matches(), Vec::<usize>::new());
+    assert_eq!(state.search_matches(), Vec::<(usize, usize)>::new());
     state.search = "B".to_string();
-    assert_eq!(state.search_matches(), [3]);
+    assert_eq!(state.search_matches(), [(0, 3)]);
     state.search = "@@".to_string();
-    assert_eq!(state.search_matches(), [1]);
+    assert_eq!(state.search_matches(), [(0, 1)]);
     state.search = "nothing".to_string();
-    assert_eq!(state.search_matches(), Vec::<usize>::new());
+    assert_eq!(state.search_matches(), Vec::<(usize, usize)>::new());
 }
 
 #[test]
@@ -150,12 +162,12 @@ fn diff_width_is_the_widest_drawn_line() {
     });
     state.verdicts[CODE] = vec![Verdict::Real];
     assert_eq!(
-        state.diff_width(),
+        state.diff_width(&state.diff_panes()[0].lines),
         11,
         "the header is 11 wide, the line 1 + 4 + 2"
     );
     state.selected = 99;
-    assert_eq!(state.diff_width(), 0);
+    assert_eq!(state.diff_width(&state.diff_panes()[0].lines), 0);
 }
 
 #[test]
@@ -166,7 +178,7 @@ fn search_matches_tabs_as_drawn() {
     state.verdicts[CODE] = vec![Verdict::Real];
     state.selected = 2;
     state.search = "a    b".to_string();
-    assert_eq!(state.search_matches(), [1]);
+    assert_eq!(state.search_matches(), [(0, 1)]);
 }
 
 #[test]
@@ -175,7 +187,7 @@ fn diff_width_counts_screen_columns() {
         pr.files[CODE].content = FileContent::Hunks(vec![hunk("@", &["+文件文件文件文件"])]);
     });
     state.verdicts[CODE] = vec![Verdict::Real];
-    assert_eq!(state.diff_width(), 17);
+    assert_eq!(state.diff_width(&state.diff_panes()[0].lines), 17);
 }
 
 #[test]
@@ -187,7 +199,7 @@ fn file_bars_do_not_count_toward_the_diff_width() {
         &["src/a.rs", "a/very/long/path/to/logo.png"],
     )]);
     assert_eq!(
-        state.diff_width(),
+        state.diff_width(&state.diff_panes()[0].lines),
         11,
         "the widest hunk header, not the 28 column path"
     );
@@ -202,62 +214,19 @@ fn warned_hunks_stay_with_the_real_changes() {
     assert_eq!(state.hunks_in_tab(CODE, Tab::NoOps), Vec::<usize>::new());
     assert_eq!(state.files_in_tab(Tab::NoOps), [FORMATTING]);
     assert_eq!(
-        state.diff_line_count(),
+        state.diff_panes()[0].lines.len(),
         1 + 2 + 1 + 2 + 1,
         "two hunks and the marker"
     );
 }
 
-/// The sample review with `src/a.rs` partly staged: one hunk staged, two unstaged.
-fn partly_staged_state() -> ReviewState {
-    let mut state = state_with(|pr| {
-        let split = StagedSplit {
-            staged: vec![hunk("@@ -1 +1 @@", &["-a", "+b"])],
-            unstaged: vec![
-                hunk("@@ -9 +9 @@", &["- x", "+x"]),
-                hunk("@@ -20 +20 @@", &["+found"]),
-            ],
-        };
-        pr.split_hunks = HashMap::from([("src/a.rs".to_string(), split)]);
+#[test]
+fn a_side_with_only_hidden_no_ops_says_so() {
+    let state = split_state(StagedSplit {
+        staged: vec![hunk("@@ -1 +1 @@", &["-a", "+b"])],
+        unstaged: vec![hunk("@@ -9 +9 @@", &["- x", "+x"])],
     });
-    state.selected = 2;
-    state
-}
-
-#[test]
-fn a_partly_staged_file_shows_its_unstaged_then_its_staged_changes() {
-    let state = partly_staged_state();
-    assert_eq!(
-        state.diff_layout(),
-        [
-            DiffLine::HiddenNote(1),
-            DiffLine::StageTitle(CODE, Stage::Unstaged),
-            DiffLine::StageHeader(CODE, Stage::Unstaged, 1),
-            DiffLine::StageBody(CODE, Stage::Unstaged, 1, 0),
-            DiffLine::StageTitle(CODE, Stage::Staged),
-            DiffLine::StageHeader(CODE, Stage::Staged, 0),
-            DiffLine::StageBody(CODE, Stage::Staged, 0, 0),
-            DiffLine::StageBody(CODE, Stage::Staged, 0, 1),
-        ],
-        "the unstaged no-op is hidden, the change no hunk explains is shown"
-    );
-}
-
-#[test]
-fn the_noops_tab_shows_only_the_staged_and_unstaged_no_ops() {
-    let mut state = partly_staged_state();
-    state.tab = Tab::NoOps;
-    assert_eq!(state.selected_files(), [CODE]);
-    assert_eq!(
-        state.diff_layout(),
-        [
-            DiffLine::StageTitle(CODE, Stage::Unstaged),
-            DiffLine::StageHeader(CODE, Stage::Unstaged, 0),
-            DiffLine::StageBody(CODE, Stage::Unstaged, 0, 0),
-            DiffLine::StageBody(CODE, Stage::Unstaged, 0, 1),
-            DiffLine::StageTitle(CODE, Stage::Staged),
-        ]
-    );
+    assert_eq!(state.diff_panes()[0].lines, [DiffLine::HiddenNote(1)]);
 }
 
 #[test]
@@ -267,17 +236,21 @@ fn a_staged_or_unstaged_hunk_keeps_the_note_of_the_hunk_it_belongs_to() {
         Verdict::Unchecked("offline".to_string()),
         Verdict::NoOpWithWarning,
     ];
+    let panes = state.diff_panes();
     assert_eq!(
-        state.diff_layout(),
+        panes[0].lines,
         [
-            DiffLine::StageTitle(CODE, Stage::Unstaged),
             DiffLine::StageHeader(CODE, Stage::Unstaged, 0),
             DiffLine::StageBody(CODE, Stage::Unstaged, 0, 0),
             DiffLine::StageBody(CODE, Stage::Unstaged, 0, 1),
             DiffLine::StageMarker(CODE, Stage::Unstaged, 0, 1),
             DiffLine::StageHeader(CODE, Stage::Unstaged, 1),
             DiffLine::StageBody(CODE, Stage::Unstaged, 1, 0),
-            DiffLine::StageTitle(CODE, Stage::Staged),
+        ]
+    );
+    assert_eq!(
+        panes[1].lines,
+        [
             DiffLine::StageHeader(CODE, Stage::Staged, 0),
             DiffLine::StageBody(CODE, Stage::Staged, 0, 0),
             DiffLine::StageBody(CODE, Stage::Staged, 0, 1),
@@ -321,33 +294,34 @@ fn hunks_without_line_ranges_match_no_hunk() {
 }
 
 #[test]
-fn a_partly_staged_side_without_changes_shows_only_its_title() {
-    let mut state = state_with(|pr| {
-        let split = StagedSplit {
-            staged: vec![hunk("@@ -1 +1 @@", &["+b"])],
-            unstaged: Vec::new(),
-        };
-        pr.split_hunks = HashMap::from([("src/a.rs".to_string(), split)]);
+fn a_partly_staged_side_without_text_changes_is_described() {
+    let mut state = split_state(StagedSplit {
+        staged: Vec::new(),
+        unstaged: vec![hunk("@@ -9 +9 @@", &["- x", "+x"])],
     });
-    state.selected = 2;
     assert_eq!(
-        state.diff_layout(),
+        boxes(&state),
         [
-            DiffLine::HiddenNote(1),
-            DiffLine::StageTitle(CODE, Stage::Unstaged),
-            DiffLine::StageTitle(CODE, Stage::Staged),
-            DiffLine::StageHeader(CODE, Stage::Staged, 0),
-            DiffLine::StageBody(CODE, Stage::Staged, 0, 0),
+            (Some(Stage::Unstaged), vec![CODE]),
+            (Some(Stage::Staged), vec![CODE]),
         ]
     );
+    assert_eq!(
+        state.diff_panes()[1].lines,
+        [DiffLine::StageDescription(CODE, Stage::Staged)],
+        "like a staged rename with unstaged edits"
+    );
+    state.tab = Tab::NoOps;
+    assert_eq!(boxes(&state), [(Some(Stage::Unstaged), vec![CODE])]);
 }
 
 #[test]
-fn search_finds_lines_of_partly_staged_changes() {
+fn search_finds_lines_in_both_boxes() {
     let mut state = partly_staged_state();
     state.search = "FOUND".to_string();
-    assert_eq!(state.search_matches(), [3]);
-    assert_eq!(state.diff_width(), "@@ -20 +20 @@".len());
+    assert_eq!(state.search_matches(), [(0, 2)]);
+    state.search = "@@".to_string();
+    assert_eq!(state.search_matches(), [(0, 1), (1, 0)]);
 }
 
 #[test]
