@@ -71,6 +71,30 @@ fn reply_without_groups_is_an_error() {
 }
 
 #[test]
+fn groups_naming_none_of_the_files_sent_are_an_error() {
+    for groups in [
+        r#"[{"name":"A","files":["./a.rs"]}]"#,
+        r#"[{"name":"A","files":["other.rs"]}]"#,
+        r#"[{"name":"A","files":[]}]"#,
+        r#"[{"name":"Ungrouped","files":["a.rs"]}]"#,
+        "[]",
+    ] {
+        let reply = format!(r#"{{"structured_output":{{"groups":{groups}}}}}"#);
+        let runner = FakeRunner::new(vec![Ok(&reply)]);
+        assert_eq!(
+            request_groups(
+                &claude(),
+                &runner,
+                &files(&[("a.rs", "+a")]),
+                PromptLimits::default()
+            ),
+            Err("The AI's groups did not match any file, try again".to_string()),
+            "{groups}"
+        );
+    }
+}
+
+#[test]
 fn normalize_keeps_valid_groups_in_order() {
     let groups = normalize_groups(
         vec![group("A", &["a.rs"]), group("B", &["b.rs"])],

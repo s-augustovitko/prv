@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::diff::Hunk;
 use crate::grouping::Group;
 use crate::hashing::sha256_hex;
+use crate::review::Tab;
 
 #[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
 pub struct FileMarks {
@@ -18,9 +19,10 @@ pub struct FileMarks {
 }
 
 /// Groups as the grouping AI last returned them for a PR.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
 pub struct SavedGroups {
-    pub groups: Vec<Group>,
+    #[serde(default)]
+    pub tabs: HashMap<Tab, Vec<Group>>,
 }
 
 pub type Marks = HashMap<String, FileMarks>;
@@ -98,12 +100,17 @@ impl Store {
         save_json(&self.pr_path("marks", pr_key), &marks)
     }
 
-    pub fn load_groups(&self, pr_key: &str) -> Option<SavedGroups> {
+    pub fn load_groups(&self, pr_key: &str) -> SavedGroups {
         load_json(&self.pr_path("groups", pr_key))
     }
 
-    pub fn save_groups(&self, pr_key: &str, saved: &SavedGroups) -> Result<(), String> {
-        save_json(&self.pr_path("groups", pr_key), saved)
+    /// Replaces the groups saved for `tab`; the other tabs keep theirs. Groups that cannot be
+    /// read are never overwritten.
+    pub fn save_groups(&self, pr_key: &str, tab: Tab, groups: &[Group]) -> Result<(), String> {
+        let path = self.pr_path("groups", pr_key);
+        let mut saved: SavedGroups = read_json(&path)?;
+        saved.tabs.insert(tab, groups.to_vec());
+        save_json(&path, &saved)
     }
 
     pub fn load_cache(&self) -> CheckCache {

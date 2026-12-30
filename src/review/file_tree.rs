@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashSet};
 
-use super::{MarkKind, ReviewState, Row, Tab};
+use super::{MarkKind, ReviewState, Row};
 
 /// A row of the file list as drawn: how deep it sits in the tree and the name it shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -23,13 +23,13 @@ impl ReviewState {
 
     /// The file list as drawn, without what is inside collapsed groups and folders.
     pub fn tree_rows(&self) -> Vec<TreeRow> {
-        self.list_rows(Some(&self.collapsed))
+        self.list_rows(Some(self.collapsed_rows()))
     }
 
     /// One file tree per group, or one under "/" for the whole tab, hiding what is inside
     /// `collapsed` rows.
     fn list_rows(&self, collapsed: Option<&HashSet<Row>>) -> Vec<TreeRow> {
-        let Some(groups) = self.groups.as_ref().filter(|_| self.tab != Tab::NoOps) else {
+        let Some(groups) = self.groups() else {
             return self.root_rows(collapsed);
         };
         let mut rows = Vec::new();
@@ -113,10 +113,10 @@ impl ReviewState {
         }
         if tree_row.collapsed {
             for row in collapse_keys(&tree_row) {
-                self.collapsed.remove(&row);
+                self.collapsed_rows_mut().remove(&row);
             }
         } else {
-            self.collapsed.insert(tree_row.row);
+            self.collapsed_rows_mut().insert(tree_row.row);
         }
     }
 
@@ -145,13 +145,13 @@ impl ReviewState {
     /// Expands every group and folder that hides `file` and returns its row.
     pub fn reveal(&mut self, file: usize) -> Option<usize> {
         let hiding: Vec<Row> = self
-            .collapsed
+            .collapsed_rows()
             .iter()
             .filter(|row| self.row_files(row).contains(&file))
             .cloned()
             .collect();
         for row in hiding {
-            self.collapsed.remove(&row);
+            self.collapsed_rows_mut().remove(&row);
         }
         self.rows().iter().position(|row| *row == Row::File(file))
     }

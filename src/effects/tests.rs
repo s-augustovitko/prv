@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::local::actions::GitAction;
+use crate::review::Tab;
 use crate::store::Store;
 use crate::test_support::{self, FakeRunner, TempDir, git_effect};
 use crate::worker::HunkJob;
@@ -91,10 +92,11 @@ fn group_sends_the_groups() {
     assert!(setup.execute_all(vec![Effect::Group {
         request: 7,
         pr_key: "o/r#1".to_string(),
+        tab: Tab::Unit,
         files: Vec::new(),
     }]));
     assert!(
-        matches!(setup.message(), WorkerMessage::Grouped { request: 7, result: Err(e), .. } if e == "claude missing")
+        matches!(setup.message(), WorkerMessage::Grouped { request: 7, tab: Tab::Unit, result: Err(e), .. } if e == "claude missing")
     );
 }
 

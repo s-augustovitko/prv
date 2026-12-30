@@ -57,6 +57,7 @@ pub fn execute(effect: Effect, app: &App, context: &EffectContext) -> bool {
         Effect::Group {
             request,
             pr_key,
+            tab,
             files,
         } => {
             spawn_task(
@@ -70,12 +71,14 @@ pub fn execute(effect: Effect, app: &App, context: &EffectContext) -> bool {
                     move || WorkerMessage::Grouped {
                         request,
                         pr_key,
+                        tab,
                         result: request_groups(&grouping, runner.as_ref(), &files, limits),
                     }
                 },
                 WorkerMessage::Grouped {
                     request,
                     pr_key,
+                    tab,
                     result: Err(TASK_CRASHED.into()),
                 },
             );

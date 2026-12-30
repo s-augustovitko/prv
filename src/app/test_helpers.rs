@@ -11,7 +11,7 @@ use crate::github::source::Source;
 use crate::github::{PrListing, PrSummary};
 use crate::grouping::Group;
 use crate::layout::{review_areas, screen_areas};
-use crate::review::ReviewState;
+use crate::review::{ReviewState, Tab};
 use crate::store::Store;
 use crate::test_support::{
     TempDir, config, file, file_with_hunks, group, hunk, pr_ref, pull_request, string_set, summary,
@@ -81,11 +81,12 @@ pub(super) fn listing(prs: Vec<PrSummary>) -> PrListing {
     }
 }
 
-/// The AI's answer to a grouping asked for the open PR.
+/// The AI's answer to a grouping of the Changes tab asked for the open PR.
 pub(super) fn grouped(app: &App, result: Result<Vec<Group>, String>) -> WorkerMessage {
     WorkerMessage::Grouped {
         request: app.group_request,
         pr_key: pr_ref().key(),
+        tab: Tab::Changes,
         result,
     }
 }
@@ -135,7 +136,7 @@ pub(super) fn groups_reply() -> Vec<Group> {
 }
 
 pub(super) fn group_names(app: &App) -> Vec<String> {
-    review(app).groups.as_ref().map_or_else(Vec::new, |groups| {
+    review(app).groups().map_or_else(Vec::new, |groups| {
         groups.iter().map(|group| group.name.clone()).collect()
     })
 }

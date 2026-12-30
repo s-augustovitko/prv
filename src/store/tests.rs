@@ -152,23 +152,59 @@ fn unwritable_dir_is_an_error() {
 fn groups_round_trip_per_pr() {
     let dir = TempDir::new();
     let store = Store::new(dir.path().to_path_buf());
-    assert_eq!(store.load_groups("o/r#1"), None);
-    let saved = SavedGroups {
-        groups: vec![group("Core", &["a.rs"])],
-    };
-    store.save_groups("o/r#1", &saved).unwrap();
-    assert_eq!(store.load_groups("o/r#1"), Some(saved));
-    assert_eq!(store.load_groups("o/r#2"), None);
+    assert_eq!(store.load_groups("o/r#1"), SavedGroups::default());
+    let groups = vec![group("Core", &["a.rs"])];
+    store.save_groups("o/r#1", Tab::Changes, &groups).unwrap();
+    let saved = store.load_groups("o/r#1");
+    assert_eq!(saved.tabs.get(&Tab::Changes), Some(&groups));
+    assert_eq!(store.load_groups("o/r#2"), SavedGroups::default());
     assert!(dir.path().join("groups/o_r_1.json").exists());
 }
 
 #[test]
-fn corrupt_groups_load_as_none() {
+fn corrupt_groups_load_as_nothing_saved() {
     let dir = TempDir::new();
     let store = Store::new(dir.path().to_path_buf());
     fs::create_dir_all(dir.path().join("groups")).unwrap();
-    fs::write(dir.path().join("groups/o_r_1.json"), "{\"groups\": 3}").unwrap();
-    assert_eq!(store.load_groups("o/r#1"), None);
+    fs::write(dir.path().join("groups/o_r_1.json"), "{\"tabs\": 3}").unwrap();
+    assert_eq!(store.load_groups("o/r#1"), SavedGroups::default());
+}
+
+#[test]
+fn groups_that_cannot_be_read_are_not_overwritten() {
+    let dir = TempDir::new();
+    let store = Store::new(dir.path().to_path_buf());
+    let path = dir.path().join("groups/o_r_1.json");
+    fs::create_dir_all(dir.path().join("groups")).unwrap();
+    for content in [&b"not json"[..], b"", b"\xff\xfe"] {
+        fs::write(&path, content).unwrap();
+        for tab in [Tab::Changes, Tab::Unit] {
+            let error = store.save_groups("o/r#1", tab, &[]).unwrap_err();
+            assert!(
+                error.starts_with(&format!("cannot read {}", path.display())),
+                "{content:?}, {tab:?}: {error}"
+            );
+            assert_eq!(fs::read(&path).unwrap(), content, "{tab:?}");
+        }
+    }
+}
+
+#[test]
+fn saving_one_tab_keeps_the_groups_of_the_others() {
+    let dir = TempDir::new();
+    let store = Store::new(dir.path().to_path_buf());
+    let tabs = [
+        (Tab::Changes, vec![group("Code", &["a.rs"])]),
+        (Tab::Unit, vec![group("Tests", &["a_test.go"])]),
+    ];
+    for (tab, groups) in &tabs {
+        store.save_groups("o/r#1", *tab, groups).unwrap();
+    }
+    let saved = store.load_groups("o/r#1");
+    for (tab, groups) in &tabs {
+        assert_eq!(saved.tabs.get(tab), Some(groups), "{tab:?}");
+    }
+    assert_eq!(saved.tabs.get(&Tab::Blackbox), None);
 }
 
 const DAY: u64 = 24 * 60 * 60;
@@ -200,8 +236,7 @@ fn prune_deletes_old_marks_and_groups_files() {
     let dir = TempDir::new();
     let store = Store::new(dir.path().to_path_buf());
     store.save_marks("o/r#1", &Marks::new()).unwrap();
-    let saved = SavedGroups { groups: Vec::new() };
-    store.save_groups("o/r#1", &saved).unwrap();
+    store.save_groups("o/r#1", Tab::Changes, &[]).unwrap();
     store.prune(unix_now() + 29 * DAY);
     assert!(dir.path().join("marks/o_r_1.json").exists());
     assert!(dir.path().join("groups/o_r_1.json").exists());
@@ -324,7 +359,7 @@ fn local_keys_that_would_share_a_file_name_do_not() {
 }
 
 #[test]
-fn groups_saved_by_older_versions_still_load() {
+fn groups_saved_by_older_versions_are_ignored_and_replaced() {
     let dir = TempDir::new();
     let store = Store::new(dir.path().to_path_buf());
     fs::create_dir_all(dir.path().join("groups")).unwrap();
@@ -333,8 +368,11 @@ fn groups_saved_by_older_versions_still_load() {
         r#"{"content_hash":"hash","groups":[{"name":"Core","files":["a.rs"]}]}"#,
     )
     .unwrap();
-    let saved = store.load_groups("o/r#1").map(|saved| saved.groups);
-    assert_eq!(saved, Some(vec![group("Core", &["a.rs"])]));
+    assert_eq!(store.load_groups("o/r#1"), SavedGroups::default());
+    let unit = vec![group("Tests", &["a_test.go"])];
+    store.save_groups("o/r#1", Tab::Unit, &unit).unwrap();
+    let saved = store.load_groups("o/r#1");
+    assert_eq!(saved.tabs, HashMap::from([(Tab::Unit, unit)]));
 }
 
 #[test]

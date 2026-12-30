@@ -1,23 +1,26 @@
 use std::collections::{HashMap, HashSet};
 
+use serde::{Deserialize, Serialize};
+
 use crate::category::{Category, TestFolders, categorize};
 use crate::diff::{FileContent, FileDiff, Hunk};
 use crate::github::PullRequest;
-use crate::grouping::Group;
-use crate::store::Marks;
+use crate::store::{Marks, SavedGroups};
 use crate::verdict::Verdict;
 
 pub mod diff_layout;
 pub mod diff_panes;
 pub mod file_tree;
+pub mod groups;
 pub mod marks;
 #[cfg(test)]
 mod test_helpers;
 
 use diff_panes::Scroll;
+use groups::ShownGroups;
 use marks::file_hash;
 
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Tab {
     Changes,
     Unit,
@@ -74,24 +77,21 @@ pub enum Row {
     File(usize),
 }
 
-impl Row {
-    /// Whether the row is "/" or a folder of the list without groups, which the No-ops tab also
-    /// shows.
-    pub fn is_ungrouped_folder(&self) -> bool {
-        matches!(self, Row::Root | Row::Folder { group: None, .. })
-    }
-}
-
 pub struct ReviewState {
     /// Never changes, so the hashes below are computed once.
     pr: PullRequest,
     /// `[file][hunk]`
     pub verdicts: Vec<Vec<Verdict>>,
     pub marks: Marks,
-    pub groups: Option<Vec<Group>>,
-    /// The group and folder rows whose files are hidden in the file list.
+    /// The AI's last groups for the tabs grouped since this PR was opened, kept here too in case
+    /// they cannot be saved.
+    pub answered_groups: SavedGroups,
+    /// The groups of each tab that shows them.
+    pub shown_groups: HashMap<Tab, ShownGroups>,
+    /// "/" and the folder rows whose files are hidden in the lists without groups.
     pub collapsed: HashSet<Row>,
-    pub grouping_running: bool,
+    /// The tab a grouping was asked of the AI for, until its answer arrives.
+    pub running_grouping: Option<Tab>,
     pub tab: Tab,
     pub selected: usize,
     /// The scroll of the PR's diff, or of the unstaged local changes.
@@ -134,9 +134,10 @@ impl ReviewState {
             pr,
             verdicts,
             marks,
-            groups: None,
+            answered_groups: SavedGroups::default(),
+            shown_groups: HashMap::new(),
             collapsed: HashSet::new(),
-            grouping_running: false,
+            running_grouping: None,
             tab: Tab::Changes,
             selected: 0,
             diff_scroll: Scroll::default(),
@@ -161,22 +162,6 @@ impl ReviewState {
         let verdicts = self.verdicts.get(file).map_or(&[][..], Vec::as_slice);
         (0..self.hunks(file).len())
             .filter(|&hunk| verdicts.get(hunk).is_some_and(Verdict::is_noop) == want_noop)
-            .collect()
-    }
-
-    /// `(path, real hunk texts)` of every file shown in a category tab.
-    pub fn real_hunks_for_grouping(&self) -> Vec<(String, String)> {
-        (0..self.pr.files.len())
-            .filter(|&file| self.is_in_tab(file, self.category_tab(file)))
-            .map(|file| {
-                let hunks = self.hunks(file);
-                let texts: Vec<String> = self
-                    .hunks_in_tab(file, Tab::Changes)
-                    .into_iter()
-                    .map(|hunk| hunks[hunk].text())
-                    .collect();
-                (self.pr.files[file].path.clone(), texts.join("\n"))
-            })
             .collect()
     }
 
@@ -216,19 +201,6 @@ impl ReviewState {
         }
         let without_hunks = !matches!(self.pr.files[file].content, FileContent::Hunks(_));
         self.category_tab(file) == tab && (has_hunks_here || without_hunks)
-    }
-
-    /// Files of `group` shown in the current tab, even when the group is collapsed.
-    pub fn group_files_in_tab(&self, group: usize) -> Vec<usize> {
-        let Some(group) = self.groups.as_ref().and_then(|groups| groups.get(group)) else {
-            return Vec::new();
-        };
-        group
-            .files
-            .iter()
-            .filter_map(|path| self.file_index.get(path).copied())
-            .filter(|&file| self.is_in_tab(file, self.tab))
-            .collect()
     }
 }
 

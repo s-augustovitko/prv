@@ -12,7 +12,7 @@ use crate::category::TestFolders;
 use crate::diff::FileContent;
 use crate::github::PullRequest;
 use crate::github::source::Source;
-use crate::review::ReviewState;
+use crate::review::{ReviewState, Tab};
 use crate::store::{Marks, Store};
 use crate::test_support::{TempDir, config, file, file_with_hunks, group, hunk, pull_request};
 use crate::verdict::Verdict;
@@ -118,10 +118,13 @@ pub(super) fn review_state_ref(app: &App) -> &ReviewState {
 pub(super) fn grouped(dir: &TempDir) -> App {
     let mut app = reviewing(dir);
     let state = state_mut(&mut app);
-    state.groups = Some(vec![
-        group("Core logic", &["src/a.rs", "src/b.rs"]),
-        group("Assets", &["logo.png"]),
-    ]);
+    state.show_groups(
+        Tab::Changes,
+        vec![
+            group("Core logic", &["src/a.rs", "src/b.rs"]),
+            group("Assets", &["logo.png"]),
+        ],
+    );
     state.selected = 0;
     app
 }
