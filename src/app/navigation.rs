@@ -32,24 +32,12 @@ impl App {
 }
 
 /// Keeps what the reviewer was looking at when a PR is refreshed: tab, selection, scroll,
-/// search, running grouping, shown or removed groups, and collapsed groups and folders.
+/// search, running grouping and folders collapsed outside groups.
 pub(super) fn keep_view(old: &ReviewState, new: &mut ReviewState) {
     new.tab = old.tab;
     new.search.clone_from(&old.search);
-    new.grouping_running = old.grouping_running;
-    if old.groups.is_none() {
-        new.groups = None;
-    }
-    if new.groups == old.groups {
-        new.collapsed.clone_from(&old.collapsed);
-    } else {
-        new.collapsed = old
-            .collapsed
-            .iter()
-            .filter(|row| row.is_ungrouped_folder())
-            .cloned()
-            .collect();
-    }
+    new.running_grouping = old.running_grouping;
+    new.collapsed.clone_from(&old.collapsed);
     let selected = match selected_row(old) {
         Some(Row::File(file)) => {
             let path = &old.pr().files[file].path;

@@ -112,7 +112,7 @@ fn tabs_show_reviewed_and_total_counts() {
 fn status_shows_grouping_and_the_message_together() {
     let dir = TempDir::new();
     let mut app = reviewing(&dir);
-    state_mut(&mut app).grouping_running = true;
+    state_mut(&mut app).running_grouping = Some(Tab::Changes);
     app.status = "saved".to_string();
     assert_eq!(status_text(&app), "grouping…  saved");
 }

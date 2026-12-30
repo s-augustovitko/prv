@@ -89,7 +89,7 @@ fn status_text(app: &App) -> String {
         if done < total {
             parts.push(format!("checking {done}/{total} hunks…"));
         }
-        if state.grouping_running {
+        if state.running_grouping.is_some() {
             parts.push("grouping…".into());
         }
     }

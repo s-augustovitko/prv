@@ -8,7 +8,7 @@ use crate::app::Focus;
 use crate::layout::text_width;
 use crate::review::file_tree::TreeRow;
 use crate::review::marks::ReviewProgress;
-use crate::review::{MarkKind, ReviewState, Row, Tab};
+use crate::review::{MarkKind, ReviewState, Row};
 use crate::verdict::Verdict;
 
 use super::{ReviewView, full_width, highlight_if, panel};
@@ -16,7 +16,7 @@ use super::{ReviewView, full_width, highlight_if, panel};
 pub(super) fn draw_file_list(frame: &mut Frame, area: Rect, view: ReviewView, rows: &[TreeRow]) {
     let state = view.state;
     let focused = view.focus == Focus::Files;
-    let title = if state.groups.is_some() && state.tab != Tab::NoOps {
+    let title = if state.groups().is_some() {
         " Groups "
     } else {
         " Files "
@@ -134,8 +134,7 @@ fn cut_left(text: &str, width: usize) -> String {
 
 pub(super) fn group_name(state: &ReviewState, group: usize) -> &str {
     state
-        .groups
-        .as_ref()
+        .groups()
         .and_then(|groups| groups.get(group))
         .map_or("", |group| group.name.as_str())
 }

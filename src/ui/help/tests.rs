@@ -53,7 +53,8 @@ fn help_popup_is_drawn_over_the_screen() {
     let text = draw_app(&app, 100, 24).text();
     assert!(text.contains(" Help "));
     assert!(text.contains(" ?/Esc: close "));
-    assert!(text.contains("group files with AI / ungroup"));
+    assert!(text.contains("g / G"));
+    assert!(text.contains("group the tab with AI / ungroup, or group again"));
 }
 
 #[test]

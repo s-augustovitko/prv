@@ -1,6 +1,6 @@
 use crate::github::source::{PrArg, PrRef};
 use crate::local::actions::GitAction;
-use crate::review::ReviewState;
+use crate::review::{ReviewState, Tab};
 use crate::worker::HunkJob;
 
 use super::picker::PickerState;
@@ -50,6 +50,7 @@ pub enum Effect {
     Group {
         request: u64,
         pr_key: String,
+        tab: Tab,
         files: Vec<(String, String)>,
     },
     Git {

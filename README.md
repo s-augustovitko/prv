@@ -106,6 +106,8 @@ In the file list:
 - `[x]` (green) is fully staged, `[~]` (yellow) partly staged, `[ ]` unstaged; a folder or group is `[~]` when only some of its files are staged. The diff panel shows unstaged changes in a box above the staged ones, each scrolling on its own; when the selection has only one kind, its box fills the panel.
 - A red `!` marks a file in conflict until it is staged.
 
+Files are grouped only when you ask: a review always opens without groups. Groups are saved per tab, so `g` shows them again without asking the AI.
+
 During a commit, pull or push, prv gives git the terminal, so passphrases, fingerprints, passwords and signing PINs work as usual; prv comes back when git is done, and Ctrl-C there cancels only git.
 
 Press `?` inside the app to see every key. The main ones:
@@ -117,8 +119,8 @@ Press `?` inside the app to see every key. The main ones:
 | `h` / `l` | focus the file list or the diff; in `prv .`: step through the file list, the unstaged box and the staged box |
 | `<` / `>` | scroll the diff sideways |
 | `space` | mark a file (or folder, or group) as reviewed; in `prv .` it stages or unstages it (not while the file still has conflict markers) |
-| `g` | group files with AI, or ungroup |
-| `G` | ask the AI to group files again, replacing the saved groups |
+| `g` | group the files of this tab with AI, or ungroup them |
+| `G` | ask the AI to group this tab again, replacing its saved groups |
 | `Enter` | collapse or expand the selected folder or group |
 | `u` | jump to the next unreviewed file; in `prv .`: next unstaged file |
 | `f` | jump to the folder of the selected file or folder; again: one level up, to its group or `/` |

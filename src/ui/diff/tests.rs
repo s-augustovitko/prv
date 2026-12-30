@@ -242,7 +242,7 @@ fn diff_title_names_the_file_folder_or_group() {
     assert_eq!(title(&app), " Assets · 1 file ");
     state_mut(&mut app).selected = 99;
     assert_eq!(title(&app), "");
-    state_mut(&mut app).groups = None;
+    state_mut(&mut app).shown_groups.remove(&Tab::Changes);
     state_mut(&mut app).selected = 0;
     assert_eq!(title(&app), " / · 3 files ");
 }

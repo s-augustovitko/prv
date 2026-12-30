@@ -152,10 +152,13 @@ fn groups_show_headings_with_their_review_state() {
     let dir = TempDir::new();
     let mut app = reviewing(&dir);
     let state = state_mut(&mut app);
-    state.groups = Some(vec![
-        group("Code", &["src/a.rs", "src/b.rs"]),
-        group("Assets", &["logo.png"]),
-    ]);
+    state.show_groups(
+        Tab::Changes,
+        vec![
+            group("Code", &["src/a.rs", "src/b.rs"]),
+            group("Assets", &["logo.png"]),
+        ],
+    );
     state.selected = 5;
     state.toggle_selected();
     let text = draw_app(&app, 100, 12).text();
@@ -175,7 +178,7 @@ fn groups_show_headings_with_their_review_state() {
 fn group_heading_without_a_known_group_has_no_name() {
     let dir = TempDir::new();
     let mut app = reviewing(&dir);
-    state_mut(&mut app).groups = Some(Vec::new());
+    state_mut(&mut app).show_groups(Tab::Changes, vec![]);
     let heading = TreeRow {
         row: Row::GroupHeading(5),
         depth: 0,

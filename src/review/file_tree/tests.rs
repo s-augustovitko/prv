@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 
 use super::*;
+use crate::review::Tab;
 use crate::review::test_helpers::{BINARY, CODE, FORMATTING, FUNCTIONAL, UNIT, state, state_with};
 use crate::test_support::{file_with_hunks, group, hunk};
 use crate::verdict::Verdict;
@@ -181,11 +182,14 @@ fn a_tab_without_files_has_no_root_row() {
 #[test]
 fn rows_with_groups_show_headings_and_a_tree_for_non_empty_groups() {
     let mut state = state();
-    state.groups = Some(vec![
-        group("Logo", &["logo.png"]),
-        group("Tests", &["src/a_test.go"]),
-        group("Code", &["src/a.rs", "src/fmt.rs", "ghost.rs"]),
-    ]);
+    state.show_groups(
+        Tab::Changes,
+        vec![
+            group("Logo", &["logo.png"]),
+            group("Tests", &["src/a_test.go"]),
+            group("Code", &["src/a.rs", "src/fmt.rs", "ghost.rs"]),
+        ],
+    );
     assert_eq!(
         state.rows(),
         [
@@ -216,7 +220,7 @@ fn rows_with_groups_show_headings_and_a_tree_for_non_empty_groups() {
 #[test]
 fn noops_tab_ignores_groups() {
     let mut state = state();
-    state.groups = Some(vec![group("All", &["src/a.rs"])]);
+    state.show_groups(Tab::Changes, vec![group("All", &["src/a.rs"])]);
     state.tab = Tab::NoOps;
     assert_eq!(
         state.rows(),
@@ -245,10 +249,13 @@ fn row_files_are_the_files_under_a_row() {
         state.row_files(&folder(None, "nowhere")),
         Vec::<usize>::new()
     );
-    state.groups = Some(vec![
-        group("Code", &["logo.png", "src/a.rs"]),
-        group("Rest", &["src/app/z.rs"]),
-    ]);
+    state.show_groups(
+        Tab::Changes,
+        vec![
+            group("Code", &["logo.png", "src/a.rs"]),
+            group("Rest", &["src/app/z.rs"]),
+        ],
+    );
     assert_eq!(state.row_files(&Row::GroupHeading(0)), [BINARY, CODE]);
     assert_eq!(state.row_files(&folder(Some(0), "src")), [CODE]);
     assert_eq!(state.row_files(&folder(Some(1), "src")), [nested]);
@@ -273,17 +280,17 @@ fn in_list_order_puts_files_in_folders_first_then_by_name() {
 #[test]
 fn selected_files_are_in_list_order() {
     let mut state = state();
-    state.groups = Some(vec![group("Code", &["logo.png", "src/a.rs"])]);
+    state.show_groups(Tab::Changes, vec![group("Code", &["logo.png", "src/a.rs"])]);
     assert_eq!(state.selected_files(), [CODE, BINARY]);
 }
 
 #[test]
 fn collapsing_a_group_hides_its_files() {
     let mut state = state();
-    state.groups = Some(vec![
-        group("Code", &["src/a.rs"]),
-        group("Logo", &["logo.png"]),
-    ]);
+    state.show_groups(
+        Tab::Changes,
+        vec![group("Code", &["src/a.rs"]), group("Logo", &["logo.png"])],
+    );
     state.toggle_collapsed();
     assert_eq!(
         state.rows(),
@@ -357,12 +364,12 @@ fn next_unreviewed_file_wraps_around() {
 #[test]
 fn next_unreviewed_file_skips_headings_and_sees_collapsed_groups() {
     let mut state = state();
-    state.groups = Some(vec![
-        group("Code", &["src/a.rs"]),
-        group("Logo", &["logo.png"]),
-    ]);
+    state.show_groups(
+        Tab::Changes,
+        vec![group("Code", &["src/a.rs"]), group("Logo", &["logo.png"])],
+    );
     assert_eq!(state.next_unreviewed_file(), Some(CODE));
-    state.collapsed.insert(Row::GroupHeading(1));
+    state.collapsed_rows_mut().insert(Row::GroupHeading(1));
     state.selected = 2;
     state.toggle_selected();
     assert_eq!(
@@ -371,7 +378,7 @@ fn next_unreviewed_file_skips_headings_and_sees_collapsed_groups() {
         "inside the collapsed group"
     );
     assert_eq!(state.reveal(BINARY), Some(4));
-    assert_eq!(state.collapsed, HashSet::new());
+    assert_eq!(*state.collapsed_rows(), HashSet::new());
 }
 
 #[test]
@@ -443,13 +450,4 @@ fn collapse_keys_are_every_folder_a_merged_row_stands_for() {
         [Row::GroupHeading(2)]
     );
     assert_eq!(collapse_keys(&tree_row(Row::Root, "/")), [Row::Root]);
-}
-
-#[test]
-fn only_the_root_and_folders_outside_groups_are_ungrouped_folders() {
-    assert!(Row::Root.is_ungrouped_folder());
-    assert!(folder(None, "src").is_ungrouped_folder());
-    assert!(!folder(Some(0), "src").is_ungrouped_folder());
-    assert!(!Row::GroupHeading(0).is_ungrouped_folder());
-    assert!(!Row::File(0).is_ungrouped_folder());
 }

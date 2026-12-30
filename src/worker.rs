@@ -9,6 +9,7 @@ use crate::check::MAX_HUNK_BYTES;
 use crate::github::{PrListing, PullRequest};
 use crate::grouping::Group;
 use crate::local::watch::Change;
+use crate::review::Tab;
 use crate::runner::locked;
 
 /// Reported when a task panics, so nothing waits forever for its result.
@@ -38,6 +39,7 @@ pub enum WorkerMessage {
     Grouped {
         request: u64,
         pr_key: String,
+        tab: Tab,
         result: Result<Vec<Group>, String>,
     },
     BrowserOpened(Result<(), String>),

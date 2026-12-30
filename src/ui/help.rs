@@ -62,7 +62,7 @@ fn help_entries(app: &App) -> Vec<(&'static str, &'static str)> {
                         "mark file, folder or group reviewed / unreviewed"
                     },
                 ),
-                ("g / G", "group files with AI / ungroup, or group again"),
+                ("g / G", "group the tab with AI / ungroup, or group again"),
                 ("Enter", "collapse / expand folder or group"),
                 (
                     "u",

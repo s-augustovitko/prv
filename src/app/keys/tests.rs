@@ -103,7 +103,7 @@ fn review_actions_outside_a_review_do_nothing() {
     let dir = TempDir::new();
     let mut app = app(&dir);
     app.toggle_mark();
-    assert_eq!(app.toggle_grouping(), Vec::new());
+    assert_eq!(app.toggle_groups(), Vec::new());
     let effects = app.review_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
     assert_eq!(effects, Vec::new());
     assert_eq!(app.picker_key(KeyCode::Enter), Vec::new());
@@ -239,7 +239,7 @@ fn u_opens_a_collapsed_group_to_reach_its_file() {
     );
     press(&mut app, KeyCode::Char('u'));
     let state = review(&app);
-    assert_eq!(state.collapsed, HashSet::new());
+    assert_eq!(*state.collapsed_rows(), HashSet::new());
     assert_eq!(state.rows()[state.selected], Row::File(1));
 }
 

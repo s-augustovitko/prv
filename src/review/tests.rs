@@ -23,8 +23,8 @@ fn new_state_starts_on_changes_at_the_top() {
     let state = state();
     assert_eq!(state.tab, Tab::Changes);
     assert_eq!(state.selected, 0);
-    assert_eq!(state.groups, None);
-    assert!(!state.grouping_running);
+    assert_eq!(state.groups(), None);
+    assert_eq!(state.running_grouping, None);
 }
 
 #[test]
@@ -59,36 +59,6 @@ fn hunks_without_a_verdict_count_as_real() {
     state.verdicts.clear();
     assert_eq!(state.hunks_in_tab(CODE, Tab::Changes), [0, 1]);
     assert_eq!(state.hunks_in_tab(CODE, Tab::NoOps), Vec::<usize>::new());
-}
-
-#[test]
-fn missing_group_has_no_files() {
-    let mut state = state();
-    state.groups = Some(Vec::new());
-    assert_eq!(state.group_files_in_tab(0), Vec::<usize>::new());
-    state.groups = None;
-    assert_eq!(state.group_files_in_tab(0), Vec::<usize>::new());
-}
-
-#[test]
-fn grouping_input_is_the_real_hunks_of_category_files() {
-    let state = state();
-    assert_eq!(
-        state.real_hunks_for_grouping(),
-        vec![
-            ("src/a.rs".to_string(), "@@ -1 +1 @@\n-a\n+b".to_string()),
-            ("src/a_test.go".to_string(), "@@ -1 +1 @@\n+t".to_string()),
-            (
-                "integration-test/x.go".to_string(),
-                "@@ -1 +1 @@\n+f".to_string()
-            ),
-            (
-                "blackbox_tests/y.sh".to_string(),
-                "@@ -1 +1 @@\n+y".to_string()
-            ),
-            ("logo.png".to_string(), String::new()),
-        ]
-    );
 }
 
 #[test]

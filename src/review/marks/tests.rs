@@ -93,7 +93,7 @@ fn a_mark_goes_stale_when_the_file_changes() {
 #[test]
 fn toggling_a_group_marks_every_file_then_unmarks_them() {
     let mut state = state();
-    state.groups = Some(vec![group("All", &["src/a.rs", "logo.png"])]);
+    state.show_groups(Tab::Changes, vec![group("All", &["src/a.rs", "logo.png"])]);
     state.selected = 3;
     state.toggle_selected();
     assert!(state.is_reviewed(BINARY, MarkKind::Real));
@@ -188,7 +188,7 @@ fn local_changes_are_reviewed_when_fully_staged() {
 #[test]
 fn toggle_target_marks_when_one_file_is_unreviewed() {
     let mut state = state();
-    state.groups = Some(vec![group("All", &["src/a.rs", "logo.png"])]);
+    state.show_groups(Tab::Changes, vec![group("All", &["src/a.rs", "logo.png"])]);
     state.selected = 0;
     state.set_reviewed(CODE, MarkKind::Real, true);
     assert_eq!(state.toggle_target(), (vec![CODE, BINARY], true));
@@ -197,7 +197,7 @@ fn toggle_target_marks_when_one_file_is_unreviewed() {
 #[test]
 fn toggle_target_unmarks_when_every_file_is_reviewed() {
     let mut state = state();
-    state.groups = Some(vec![group("All", &["src/a.rs", "logo.png"])]);
+    state.show_groups(Tab::Changes, vec![group("All", &["src/a.rs", "logo.png"])]);
     state.selected = 0;
     state.set_reviewed(CODE, MarkKind::Real, true);
     state.set_reviewed(BINARY, MarkKind::Real, true);
@@ -302,7 +302,7 @@ fn a_partly_staged_file_makes_its_row_and_folders_partly_reviewed() {
 #[test]
 fn a_group_with_some_files_staged_is_partly_reviewed() {
     let mut state = state_with(|pr| pr.staged = Some(HashSet::from(["src/a.rs".to_string()])));
-    state.groups = Some(vec![group("Core", &["src/a.rs", "logo.png"])]);
+    state.show_groups(Tab::Changes, vec![group("Core", &["src/a.rs", "logo.png"])]);
     assert_eq!(
         state.review_progress(&Row::GroupHeading(0)),
         ReviewProgress::Partly

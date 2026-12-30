@@ -269,9 +269,9 @@ fn refresh_with_other_groups_keeps_only_folders_collapsed_outside_groups() {
         path: "src".to_string(),
     };
     let state = review_mut(&mut app);
-    state.groups = Some(vec![group("Old", &["src/a.rs"])]);
-    state.collapsed = HashSet::from([
-        src.clone(),
+    state.show_groups(Tab::Changes, vec![group("Old", &["src/a.rs"])]);
+    state.collapsed = HashSet::from([src.clone()]);
+    *state.collapsed_rows_mut() = HashSet::from([
         Row::GroupHeading(0),
         Row::Folder {
             group: Some(0),
@@ -280,6 +280,6 @@ fn refresh_with_other_groups_keeps_only_folders_collapsed_outside_groups() {
     ]);
     app.handle_message(loaded(&app, Ok(sample_pr())));
     let state = review(&app);
-    assert_ne!(state.groups, Some(vec![group("Old", &["src/a.rs"])]));
+    assert_eq!(state.groups(), None, "never saved");
     assert_eq!(state.collapsed, HashSet::from([src]));
 }

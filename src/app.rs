@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
@@ -10,7 +11,7 @@ use crate::config::Config;
 use crate::github::PullRequest;
 use crate::github::source::{PrArg, PrRef};
 use crate::local::watch::Change;
-use crate::review::{ReviewState, Row};
+use crate::review::{ReviewState, Row, Tab};
 use crate::store::{CheckCache, Store};
 use crate::worker::{CheckSlots, WorkerMessage};
 
@@ -28,7 +29,7 @@ mod test_helpers;
 
 use actions::Busy;
 use checks::note_cache_use;
-use groups::saved_groups;
+use groups::keep_groups;
 use navigation::keep_view;
 use screen::{Effect, Loading, Screen};
 
@@ -74,10 +75,10 @@ pub struct App {
     check_slots: Arc<CheckSlots>,
     /// The latest PR load asked for; replies to older ones are dropped.
     pr_request: u64,
-    /// The latest grouping asked for; older answers for the same PR are dropped.
+    /// The number of the latest grouping asked for or cancelled.
     group_request: u64,
-    /// The PR the latest grouping was asked for.
-    group_request_pr_key: String,
+    /// The latest `group_request` of each PR and tab; older answers for them are dropped.
+    latest_group_requests: HashMap<(String, Tab), u64>,
     /// The terminal area, to map clicks and keep the selection on screen.
     size: Rect,
     config: Config,
@@ -105,7 +106,7 @@ impl App {
             check_slots: Arc::new(CheckSlots::new(config.check_workers)),
             pr_request: 0,
             group_request: 0,
-            group_request_pr_key: String::new(),
+            latest_group_requests: HashMap::new(),
             size: Rect::default(),
             cache: store.load_cache(),
             config,
@@ -201,9 +202,17 @@ impl App {
             WorkerMessage::PrList(Ok(listing)) => self.list_loaded(listing),
             WorkerMessage::HunkChecked { job, result } => self.apply_check(&job, result),
             WorkerMessage::Grouped {
-                request, pr_key, ..
-            } if request != self.group_request && pr_key == self.group_request_pr_key => {}
-            WorkerMessage::Grouped { pr_key, result, .. } => self.apply_groups(&pr_key, result),
+                request,
+                pr_key,
+                tab,
+                ..
+            } if self.is_old_grouping(request, &pr_key, tab) => {}
+            WorkerMessage::Grouped {
+                pr_key,
+                tab,
+                result,
+                ..
+            } => self.apply_groups(&pr_key, tab, result),
             WorkerMessage::BrowserOpened(Err(e)) => self.status = e,
             WorkerMessage::BrowserOpened(Ok(())) => {}
             WorkerMessage::ActionDone(result) => return self.action_done(result),
@@ -245,9 +254,9 @@ impl App {
         let classified = self.classify(&pr.files, generation, &failed);
         note_cache_use(&mut self.cache, &classified.cached_keys);
         let mut state = ReviewState::new(pr, classified.verdicts, marks, &self.config.test_folders);
-        state.groups = saved_groups(&self.store, &state);
         match &self.screen {
             Screen::Review(old) if old.pr().source == state.pr().source => {
+                keep_groups(old, &mut state);
                 keep_view(old, &mut state);
             }
             _ => self.focus = Focus::Files,

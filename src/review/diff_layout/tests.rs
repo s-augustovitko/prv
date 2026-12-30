@@ -46,7 +46,7 @@ fn diff_line_count_is_one_for_files_without_hunks_and_zero_without_a_file() {
 #[test]
 fn selected_group_counts_a_separator_per_file() {
     let mut state = state();
-    state.groups = Some(vec![group("All", &["src/a.rs", "logo.png"])]);
+    state.show_groups(Tab::Changes, vec![group("All", &["src/a.rs", "logo.png"])]);
     assert!(state.group_or_folder_selected());
     assert_eq!(state.selected_files(), [CODE, BINARY]);
     assert_eq!(state.diff_panes()[0].lines.len(), 1 + 4 + 1 + 1);
@@ -118,7 +118,7 @@ fn diff_layout_lists_every_line_in_order() {
 #[test]
 fn diff_layout_of_a_group_has_separators_and_descriptions() {
     let mut state = state();
-    state.groups = Some(vec![group("All", &["src/a.rs", "logo.png"])]);
+    state.show_groups(Tab::Changes, vec![group("All", &["src/a.rs", "logo.png"])]);
     let layout = &state.diff_panes()[0].lines;
     assert_eq!(layout[0], DiffLine::Separator(CODE));
     assert_eq!(
@@ -194,10 +194,10 @@ fn diff_width_counts_screen_columns() {
 fn file_bars_do_not_count_toward_the_diff_width() {
     let mut state =
         state_with(|pr| pr.files[BINARY].path = "a/very/long/path/to/logo.png".to_string());
-    state.groups = Some(vec![group(
-        "All",
-        &["src/a.rs", "a/very/long/path/to/logo.png"],
-    )]);
+    state.show_groups(
+        Tab::Changes,
+        vec![group("All", &["src/a.rs", "a/very/long/path/to/logo.png"])],
+    );
     assert_eq!(
         state.diff_width(&state.diff_panes()[0].lines),
         11,
