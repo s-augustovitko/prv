@@ -90,3 +90,19 @@ fn text_width_counts_wide_characters_twice() {
 fn control_characters_take_no_columns() {
     assert_eq!(text_width("a\u{1b}b\u{7}"), 2);
 }
+
+#[test]
+fn diff_boxes_share_the_height_of_the_panel() {
+    let diff = Rect::new(32, 2, 68, 20);
+    assert_eq!(diff_areas(diff, 1), [diff]);
+    assert_eq!(
+        diff_areas(diff, 2),
+        [Rect::new(32, 2, 68, 10), Rect::new(32, 12, 68, 10)]
+    );
+    let areas = diff_areas(Rect::new(0, 0, 10, 5), 2);
+    assert_eq!(
+        areas[0].height + areas[1].height,
+        5,
+        "an odd height is fully used"
+    );
+}

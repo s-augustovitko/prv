@@ -4,7 +4,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::claude::ask_claude;
-use crate::hashing::sha256_hex;
+use crate::hashing::{fence_id, sha256_hex};
 use crate::openai::{Asker, OpenAiConfig, ask_for_json, last_json_object};
 use crate::runner::CommandRunner;
 use crate::worker::HunkJob;
@@ -81,14 +81,13 @@ fn chat_prompt(jobs: &[HunkJob]) -> String {
     prompt
 }
 
-/// Names the batch in its fence lines. It is a hash of every path and hunk in it, so no hunk can
-/// hold a fence line of its own batch.
+/// The fence id of the batch, from every path and hunk in it.
 fn batch_id(jobs: &[HunkJob]) -> String {
     let parts: Vec<&str> = jobs
         .iter()
         .flat_map(|job| [job.path.as_str(), job.hunk_text.as_str()])
         .collect();
-    sha256_hex(&parts)[..16].to_string()
+    fence_id(&parts)
 }
 
 /// A chat model's answer for a batch: one entry per hunk number, read one by one so a bad entry

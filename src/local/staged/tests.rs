@@ -86,7 +86,7 @@ fn unmerged_paths_come_from_gits_conflict_listing() {
     let runner = FakeRunner::new(vec![Ok("src/a.rs\0src/b c.rs\0")]);
     assert_eq!(
         unmerged_paths(&runner, "/repo"),
-        string_set(&["src/a.rs", "src/b c.rs"])
+        Ok(string_set(&["src/a.rs", "src/b c.rs"]))
     );
     assert_eq!(
         runner.args()[0],
@@ -102,9 +102,12 @@ fn unmerged_paths_come_from_gits_conflict_listing() {
 }
 
 #[test]
-fn a_failing_conflict_listing_means_no_unmerged_paths() {
+fn a_failing_conflict_listing_is_an_error() {
     let runner = FakeRunner::new(vec![Err("not a git repository")]);
-    assert_eq!(unmerged_paths(&runner, "/repo"), string_set(&[]));
+    assert_eq!(
+        unmerged_paths(&runner, "/repo"),
+        Err("not a git repository".to_string())
+    );
 }
 
 const STAGED_DIFF: &str =

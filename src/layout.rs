@@ -58,6 +58,12 @@ pub fn review_areas(body: Rect, titles: &[String; 5]) -> ReviewAreas {
     }
 }
 
+/// The boxes of the diff panel, one above the other with the same height.
+pub fn diff_areas(diff: Rect, boxes: usize) -> Vec<Rect> {
+    let halves = vec![Constraint::Fill(1); boxes];
+    Layout::vertical(halves).split(diff).to_vec()
+}
+
 /// Where ratatui's `Tabs` draws each title: " title " pieces split by a one-column divider.
 fn tab_title_areas(area: Rect, titles: &[String; 5]) -> [Rect; 5] {
     let mut x = area.x;

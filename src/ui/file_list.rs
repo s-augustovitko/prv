@@ -6,7 +6,9 @@ use ratatui::widgets::Paragraph;
 
 use crate::app::Focus;
 use crate::layout::text_width;
-use crate::review::{MarkKind, ReviewProgress, ReviewState, Row, Tab, TreeRow};
+use crate::review::file_tree::TreeRow;
+use crate::review::marks::ReviewProgress;
+use crate::review::{MarkKind, ReviewState, Row, Tab};
 use crate::verdict::Verdict;
 
 use super::{ReviewView, full_width, highlight_if, panel};

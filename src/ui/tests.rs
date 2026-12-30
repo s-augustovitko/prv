@@ -5,7 +5,9 @@ use crate::github::source::Source;
 use ratatui::layout::{Position, Rect};
 use ratatui::style::{Color, Modifier};
 
-use crate::app::{Focus, Loading, PickerState, Screen};
+use crate::app::Focus;
+use crate::app::picker::PickerState;
+use crate::app::screen::{Loading, Screen};
 use crate::layout::{review_areas, screen_areas};
 use crate::review::Tab;
 use crate::test_support::{TempDir, pr_ref, summary};

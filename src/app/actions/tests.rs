@@ -1,14 +1,15 @@
 use ratatui::crossterm::event::{KeyCode, KeyModifiers};
 
+use crate::app::screen::{Effect, Screen};
 use crate::app::test_helpers::{
     app, app_without_gh, loaded, local_changes, press, press_with, review, review_mut, sample_pr,
     type_text,
 };
-use crate::app::{App, Effect, GH_NEEDED, Screen};
+use crate::app::{App, GH_NEEDED};
 use crate::github::source::PrArg;
 use crate::local::actions::GitAction;
 use crate::local::watch::{Change, IndexStamp, index_stamp};
-use crate::store::Store;
+use crate::store::{Marks, Store};
 use crate::test_support::{TempDir, pr_ref};
 use crate::worker::WorkerMessage;
 
@@ -48,7 +49,7 @@ fn space_stages_an_unstaged_local_file() {
     let effects = press(&mut app, KeyCode::Char(' '));
     assert_eq!(effects, git(GitAction::Stage(vec!["src/a.rs".to_string()])));
     let store = Store::new(dir.path().into());
-    assert_eq!(store.load_marks("local:/repo").len(), 0);
+    assert_eq!(store.load_marks("local:/repo").unwrap().len(), 0);
 }
 
 #[test]
@@ -97,7 +98,7 @@ fn space_in_a_pr_still_saves_a_mark() {
     press(&mut app, KeyCode::Down);
     assert_eq!(press(&mut app, KeyCode::Char(' ')), Vec::new());
     let store = Store::new(dir.path().into());
-    assert_eq!(store.load_marks(&pr_ref().key()).len(), 1);
+    assert_eq!(store.load_marks(&pr_ref().key()).unwrap().len(), 1);
 }
 
 #[test]
@@ -718,4 +719,21 @@ fn a_failed_watch_starts_again_on_the_next_load() {
         .filter(|effect| matches!(effect, Effect::WatchFiles { .. }))
         .count();
     assert_eq!(watches, 1, "{effects:?}");
+}
+
+#[test]
+fn marks_that_cannot_be_read_do_not_hide_how_a_git_command_went() {
+    let dir = TempDir::new();
+    let store = Store::new(dir.path().to_path_buf());
+    store.save_marks("local:/repo", &Marks::new()).unwrap();
+    for entry in std::fs::read_dir(dir.path().join("marks")).unwrap() {
+        std::fs::write(entry.unwrap().path(), "not json").unwrap();
+    }
+    let mut app = app(&dir);
+    let message = loaded(&app, Ok(local_changes(&[])));
+    app.handle_message(message);
+    app.handle_message(WorkerMessage::ActionDone(Err("fatal: no upstream".into())));
+    let message = loaded(&app, Ok(local_changes(&[])));
+    app.handle_message(message);
+    assert_eq!(app.status, "fatal: no upstream");
 }

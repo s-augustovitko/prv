@@ -4,7 +4,9 @@ use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, Paragraph, Tabs};
 
-use crate::app::{App, Focus, PickerState, Screen};
+use crate::app::picker::PickerState;
+use crate::app::screen::Screen;
+use crate::app::{App, Focus};
 use crate::layout::{review_areas, screen_areas};
 use crate::review::{ReviewState, Tab};
 

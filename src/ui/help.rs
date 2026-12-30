@@ -4,7 +4,8 @@ use ratatui::style::Stylize;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 
-use crate::app::{App, Focus, Loading, Screen};
+use crate::app::screen::{Loading, Screen};
+use crate::app::{App, Focus};
 
 use super::panel;
 
@@ -20,7 +21,14 @@ fn help_entries(app: &App) -> Vec<(&'static str, &'static str)> {
             let files = app.focus == Focus::Files;
             vec![
                 ("Tab  S-Tab  1-5", "next / previous / go to tab"),
-                ("h/l  ←/→", "focus file list / diff"),
+                (
+                    "h/l  ←/→",
+                    if local {
+                        "focus file list / unstaged / staged diff"
+                    } else {
+                        "focus file list / diff"
+                    },
+                ),
                 (
                     "j/k  ↓/↑",
                     if files {
@@ -64,6 +72,7 @@ fn help_entries(app: &App) -> Vec<(&'static str, &'static str)> {
                         "next unreviewed file"
                     },
                 ),
+                ("f", "go to the parent folder or group"),
                 ("/", "search the diff"),
                 ("n / N", "next / previous match"),
                 ("r", "refresh the PR or local changes"),
@@ -126,8 +135,8 @@ pub(super) fn key_hints(app: &App) -> String {
         (Screen::Review(_), Focus::Files) => {
             "j/k: move  space: mark  u: next  tab: tabs  l: diff  g: group  "
         }
-        (Screen::Review(_), Focus::Diff) => {
-            "j/k: scroll  /: search  n/N: matches  </>: sideways  h: files  "
+        (Screen::Review(_), Focus::Diff | Focus::StagedDiff) => {
+            "j/k: scroll  /: search  n/N: matches  </>: sideways  h: back  "
         }
         (Screen::Picker(_), _) => "j/k: move  enter: open  /: filter  ",
         (Screen::Failed(_) | Screen::Loading(Loading::Pr | Loading::Local), _) => {

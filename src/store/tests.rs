@@ -77,7 +77,7 @@ fn nothing_saved_loads_empty() {
     let dir = TempDir::new();
     let store = Store::new(dir.path().to_path_buf());
     assert!(store.load_cache().is_empty());
-    assert!(store.load_marks("owner/repo#1").is_empty());
+    assert!(store.load_marks("owner/repo#1").unwrap().is_empty());
 }
 
 #[test]
@@ -112,8 +112,8 @@ fn marks_round_trip_per_pr() {
         },
     )]);
     store.save_marks("owner/repo#1", &marks).unwrap();
-    assert_eq!(store.load_marks("owner/repo#1"), marks);
-    assert!(store.load_marks("owner/repo#2").is_empty());
+    assert_eq!(store.load_marks("owner/repo#1").unwrap(), marks);
+    assert!(store.load_marks("owner/repo#2").unwrap().is_empty());
 }
 
 #[test]
@@ -258,7 +258,7 @@ fn saving_marks_keeps_marks_of_other_files() {
             &Marks::from([("a.rs".to_string(), FileMarks::default())]),
         )
         .unwrap();
-    let saved = store.load_marks("o/r#1");
+    let saved = store.load_marks("o/r#1").unwrap();
     assert_eq!(saved["a.rs"], FileMarks::default());
     assert_eq!(saved["b.rs"], mark("b"));
 }
@@ -315,9 +315,12 @@ fn local_keys_that_would_share_a_file_name_do_not() {
         store.save_marks(key, &marks).unwrap();
     }
     for key in ["local:/p/中国", "local:/a/foo/bar"] {
-        assert!(store.load_marks(key).is_empty(), "{key} has its own file");
+        assert!(
+            store.load_marks(key).unwrap().is_empty(),
+            "{key} has its own file"
+        );
     }
-    assert_eq!(store.load_marks("local:/p/日本"), marks);
+    assert_eq!(store.load_marks("local:/p/日本").unwrap(), marks);
 }
 
 #[test]
@@ -332,4 +335,21 @@ fn groups_saved_by_older_versions_still_load() {
     .unwrap();
     let saved = store.load_groups("o/r#1").map(|saved| saved.groups);
     assert_eq!(saved, Some(vec![group("Core", &["a.rs"])]));
+}
+
+#[test]
+fn marks_that_cannot_be_read_are_not_overwritten() {
+    let dir = TempDir::new();
+    let store = Store::new(dir.path().to_path_buf());
+    let path = dir.path().join("marks/o_r_1.json");
+    fs::create_dir_all(dir.path().join("marks")).unwrap();
+    for content in [&b"not json"[..], b"", b"\xff\xfe"] {
+        fs::write(&path, content).unwrap();
+        let error = store.save_marks("o/r#1", &Marks::new()).unwrap_err();
+        assert!(
+            error.starts_with(&format!("cannot read {}", path.display())),
+            "{content:?}: {error}"
+        );
+        assert_eq!(fs::read(&path).unwrap(), content);
+    }
 }

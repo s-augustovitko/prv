@@ -1,6 +1,6 @@
 use super::*;
 
-use crate::app::Loading;
+use crate::app::screen::Loading;
 
 #[test]
 fn loading_screens_say_what_they_wait_for() {

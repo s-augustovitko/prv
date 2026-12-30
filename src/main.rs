@@ -1,3 +1,4 @@
+mod api_client;
 mod app;
 mod category;
 mod check;
@@ -29,7 +30,8 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Sender};
 use std::time::{Duration, Instant};
 
-use crate::app::{App, Effect};
+use crate::app::App;
+use crate::app::screen::Effect;
 use crate::config::{Config, user_config_dir};
 use crate::effects::{EffectContext, execute};
 use crate::github::actions::gh_installed;

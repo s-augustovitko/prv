@@ -326,18 +326,12 @@ fn a_file_in_conflict_is_not_partly_staged() {
 }
 
 #[test]
-fn a_failing_unmerged_listing_means_no_conflicts() {
-    let runner = FakeRunner::new(vec![
-        Ok("/repo\n"),
-        Ok("abc"),
-        Ok(DIFF),
-        Ok(""),
-        Ok(""),
-        Ok(""),
-        Err("listing failed"),
-    ]);
-    let changes = fetch_local_changes(&runner, UntrackedLimits::default()).unwrap();
-    assert_eq!(changes.conflicted, string_set(&[]));
+fn a_failing_unmerged_listing_is_an_error() {
+    let replies = ["/repo\n", "abc123\n", DIFF, "", "", ""];
+    let replies = replies.into_iter().map(Ok);
+    let runner = FakeRunner::new(replies.chain([Err("listing failed")]).collect());
+    let result = fetch_local_changes(&runner, UntrackedLimits::default());
+    assert_eq!(result.unwrap_err(), "listing failed");
 }
 
 #[test]

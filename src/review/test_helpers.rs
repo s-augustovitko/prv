@@ -1,9 +1,12 @@
+use std::collections::{HashMap, HashSet};
+
 use crate::category::TestFolders;
-use crate::diff::FileContent;
+use crate::diff::{FileContent, StagedSplit};
 use crate::github::PullRequest;
 use crate::review::ReviewState;
+use crate::review::diff_layout::Stage;
 use crate::store::Marks;
-use crate::test_support::{file, file_with_hunks, hunk, pull_request};
+use crate::test_support::{file, file_with_hunks, hunk, pull_request, string_set};
 use crate::verdict::Verdict;
 
 pub(super) const CODE: usize = 0;
@@ -44,4 +47,42 @@ pub(super) fn state_with(change: impl FnOnce(&mut PullRequest)) -> ReviewState {
     ];
     change(&mut pr);
     ReviewState::new(pr, verdicts, Marks::new(), &TestFolders::default())
+}
+
+/// The sample review as local changes with nothing staged, with `change` applied to its PR first.
+pub(super) fn local_state_with(change: impl FnOnce(&mut PullRequest)) -> ReviewState {
+    state_with(|pr| {
+        pr.staged = Some(HashSet::new());
+        change(pr);
+    })
+}
+
+/// The sample local changes with `src/a.rs` partly staged as `split`, and selected.
+pub(super) fn split_state(split: StagedSplit) -> ReviewState {
+    let mut state = local_state_with(|pr| {
+        pr.partly_staged = string_set(&["src/a.rs"]);
+        pr.split_hunks = HashMap::from([("src/a.rs".to_string(), split)]);
+    });
+    state.selected = 2;
+    state
+}
+
+/// The sample local changes with `src/a.rs` partly staged: one hunk staged, two unstaged.
+pub(super) fn partly_staged_state() -> ReviewState {
+    split_state(StagedSplit {
+        staged: vec![hunk("@@ -1 +1 @@", &["-a", "+b"])],
+        unstaged: vec![
+            hunk("@@ -9 +9 @@", &["- x", "+x"]),
+            hunk("@@ -20 +20 @@", &["+found"]),
+        ],
+    })
+}
+
+/// The stage and the files of every box of the diff.
+pub(super) fn boxes(state: &ReviewState) -> Vec<(Option<Stage>, Vec<usize>)> {
+    state
+        .diff_panes()
+        .into_iter()
+        .map(|pane| (pane.stage, pane.files))
+        .collect()
 }

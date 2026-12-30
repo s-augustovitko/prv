@@ -1,7 +1,11 @@
+use std::collections::HashMap;
+
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use crate::app::{App, Effect, PickerState, Screen};
-use crate::diff::FileContent;
+use crate::app::App;
+use crate::app::picker::PickerState;
+use crate::app::screen::{Effect, Screen};
+use crate::diff::{FileContent, StagedSplit};
 use crate::github::PullRequest;
 use crate::github::source::Source;
 use crate::github::{PrListing, PrSummary};
@@ -170,5 +174,27 @@ pub(super) fn picker_mut(app: &mut App) -> &mut PickerState {
     match &mut app.screen {
         Screen::Picker(picker) => picker,
         _ => panic!("not picking"),
+    }
+}
+
+/// Opens the sample as local changes with `src/a.rs` and `src/b.rs` partly staged; the one
+/// change of `src/b.rs` is half staged, so its marker shows in both boxes.
+pub(super) fn open_partly_staged(app: &mut App) -> Vec<HunkJob> {
+    let mut changes = local_changes(&[]);
+    let a_split = StagedSplit {
+        staged: vec![hunk("@@ -1 +1 @@", &["-a", "+b"])],
+        unstaged: vec![hunk("@@ -9 +9 @@", &["+c"])],
+    };
+    let b_split = StagedSplit {
+        staged: vec![hunk("@@ -1 +1 @@", &["+d"])],
+        unstaged: vec![hunk("@@ -1 +1 @@", &["+d"])],
+    };
+    changes.split_hunks = HashMap::from([
+        ("src/a.rs".to_string(), a_split),
+        ("src/b.rs".to_string(), b_split),
+    ]);
+    match app.handle_message(loaded(app, Ok(changes))).as_slice() {
+        [Effect::CheckHunks { jobs }, Effect::WatchFiles { .. }] => jobs.clone(),
+        effects => panic!("unexpected effects: {effects:?}"),
     }
 }

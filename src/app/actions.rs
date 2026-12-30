@@ -71,9 +71,26 @@ impl App {
         if !changes.is_empty()
             && let Err(e) = self.store.save_marks(&state.pr().source.key(), &changes)
         {
+            // A mark that is not saved is not shown either.
+            state.marks = before;
             self.status = e;
         }
         Vec::new()
+    }
+
+    /// The marks saved for a PR; when they cannot be read, none, and the status says why. Local
+    /// changes have none: staged is what counts as reviewed there.
+    pub(super) fn load_marks(&mut self, source: &Source) -> Marks {
+        if source.is_local() {
+            return Marks::new();
+        }
+        match self.store.load_marks(&source.key()) {
+            Ok(marks) => marks,
+            Err(error) => {
+                self.status = error;
+                Marks::new()
+            }
+        }
     }
 
     pub(super) fn open_commit_popup(&mut self) {

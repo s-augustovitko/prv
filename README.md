@@ -17,7 +17,7 @@ No-ops are found by a decision model, Ollama's [Clef](https://ollama.com/library
 
 ```sh
 git clone <this-repo> && cd prv
-cargo build --release
+cargo build --locked --release
 install -m 755 target/release/prv ~/.local/bin/prv   # ~/.local/bin must be on your PATH
 ```
 
@@ -103,7 +103,7 @@ prv .               # review the uncommitted changes of the repo you are in
 In the file list:
 
 - Without groups, a `/` row at the top holds every file of the tab: `space` on it marks (in `prv .`, stages) them all, `Enter` collapses it.
-- `[x]` (green) is fully staged, `[~]` (yellow) partly staged, `[ ]` unstaged; a folder or group is `[~]` when only some of its files are staged. A partly staged file's diff shows its unstaged changes, then its staged ones.
+- `[x]` (green) is fully staged, `[~]` (yellow) partly staged, `[ ]` unstaged; a folder or group is `[~]` when only some of its files are staged. The diff panel shows unstaged changes in a box above the staged ones, each scrolling on its own; when the selection has only one kind, its box fills the panel.
 - A red `!` marks a file in conflict until it is staged.
 
 During a commit, pull or push, prv gives git the terminal, so passphrases, fingerprints, passwords and signing PINs work as usual; prv comes back when git is done, and Ctrl-C there cancels only git.
@@ -114,13 +114,14 @@ Press `?` inside the app to see every key. The main ones:
 |---|---|
 | `Tab` / `1`–`5` | switch tab |
 | `j` / `k`, arrow keys | move or scroll |
-| `h` / `l` | focus the file list or the diff |
+| `h` / `l` | focus the file list or the diff; in `prv .`: step through the file list, the unstaged box and the staged box |
 | `<` / `>` | scroll the diff sideways |
 | `space` | mark a file (or folder, or group) as reviewed; in `prv .` it stages or unstages it (not while the file still has conflict markers) |
 | `g` | group files with AI, or ungroup |
 | `G` | ask the AI to group files again, replacing the saved groups |
 | `Enter` | collapse or expand the selected folder or group |
 | `u` | jump to the next unreviewed file; in `prv .`: next unstaged file |
+| `f` | jump to the folder of the selected file or folder; again: one level up, to its group or `/` |
 | `/` | search the diff (in the PR list: filter PRs) |
 | `n` / `N` | next / previous search match |
 | `r` | refresh the PR or local changes; hunks whose check failed stay unchecked |
@@ -139,7 +140,7 @@ Press `?` inside the app to see every key. The main ones:
 
 ```sh
 cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
 cargo llvm-cov --ignore-filename-regex test_support   # coverage, needs cargo-llvm-cov
 ```

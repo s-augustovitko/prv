@@ -1,7 +1,8 @@
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
 
-use crate::app::{App, Effect};
+use crate::app::App;
+use crate::app::screen::Effect;
 use crate::check::{CheckProvider, noop_probabilities_from_api, noop_probabilities_from_claude};
 use crate::config::Config;
 use crate::decision::DecisionClient;

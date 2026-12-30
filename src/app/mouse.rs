@@ -3,12 +3,12 @@ use std::time::{Duration, Instant};
 use ratatui::layout::{Position, Rect};
 
 use crate::github::source::PrArg;
-use crate::layout::{inside_border, review_areas, screen_areas};
-use crate::review::{Row, Tab};
+use crate::layout::{diff_areas, inside_border, review_areas, screen_areas};
+use crate::review::{ReviewState, Row, Tab};
 
 use super::navigation::{Move, move_in_review, moved, select_row, show_tab};
 use super::screen::{Effect, Screen};
-use super::{App, Focus};
+use super::{App, DIFF_FOCUS, Focus};
 
 const WHEEL_LINES: isize = 3;
 
@@ -53,8 +53,8 @@ impl App {
                     show_tab(state, Tab::ALL[tab]);
                 } else if areas.list.contains(click) {
                     return self.click_list(inside_border(areas.list), click, now, last_click);
-                } else if areas.diff.contains(click) {
-                    self.focus = Focus::Diff;
+                } else if let Some(focus) = diff_box_at(state, areas.diff, click) {
+                    self.focus = focus;
                 }
             }
             Screen::Loading(_) | Screen::Failed(_) => {}
@@ -113,13 +113,21 @@ impl App {
                 let areas = review_areas(body, &state.tab_titles());
                 if areas.list.contains(wheel) {
                     move_in_review(state, Focus::Files, Move::By(delta));
-                } else if areas.diff.contains(wheel) {
-                    move_in_review(state, Focus::Diff, Move::By(delta * WHEEL_LINES));
+                } else if let Some(focus) = diff_box_at(state, areas.diff, wheel) {
+                    move_in_review(state, focus, Move::By(delta * WHEEL_LINES));
                 }
             }
             Screen::Loading(_) | Screen::Failed(_) => {}
         }
     }
+}
+
+/// The focus of the diff box under the mouse, inside the `diff` panel.
+fn diff_box_at(state: &ReviewState, diff: Rect, mouse: Position) -> Option<Focus> {
+    diff_areas(diff, state.diff_panes().len())
+        .into_iter()
+        .zip(DIFF_FOCUS)
+        .find_map(|(area, focus)| area.contains(mouse).then_some(focus))
 }
 
 #[cfg(test)]

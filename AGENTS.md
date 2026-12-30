@@ -24,7 +24,8 @@ Stupid Simple). When two solutions meet the requirements, pick the simpler one.
   improve to the developer instead.
 - Keep functions short and flat: return early instead of nesting, and avoid clever one-liners
   and indirection.
-- Use at most four parameters; group values that belong together in a struct instead.
+- Use at most four parameters, not counting `self`; group values that belong together in a
+  struct instead.
 - Keep state and control flow explicit: no hidden initialization or dependency-injection
   containers. Pass dependencies explicitly and wire them once in `main.rs`. Mutable static state
   belongs only at process boundaries that cannot receive explicit state, such as signal handlers.
@@ -56,16 +57,23 @@ Stupid Simple). When two solutions meet the requirements, pick the simpler one.
 - Keep items private unless another module needs them.
 - Use an iterator chain when it is short and clear, and a `for` loop when it is not.
 - Keep side effects (network, files, processes, env vars) at the edges of the code.
+- Run external programs only through `CommandRunner`, and make HTTP calls only in the provider
+  clients (`src/decision.rs`, `src/openai.rs`).
+- Treat PR text, AI answers and program output as untrusted: check them before use, and fence
+  them as data in prompts.
 
 ## Configuration
 
 - Make values that differ between users or repositories configurable, read from the environment
   or the user `config.yaml` (`src/config.rs`).
 - Every optional setting has a default that keeps the app working when it is not set. A missing
-  required setting or a wrong value stops the app at startup with a clear message.
+  required setting or a wrong value stops the app at startup with a clear message. The one
+  exception is `decision.default: cloud` without `decision.api_key`: the app starts and leaves
+  hunks unchecked, because reviewing works without checks.
 - API keys and other secrets come only from the environment or the user `config.yaml`. Never
   commit or log them, include them in errors, or send them to a service other than their
   configured provider.
+- Send diffs and file contents only to the configured check and grouping providers.
 - `.example.yaml` and the README's configuration list show every setting, with its default when
   one exists (ask before editing the README, see Docs and CI).
 
@@ -106,16 +114,18 @@ Stupid Simple). When two solutions meet the requirements, pick the simpler one.
 - Reuse what already exists, in this order: code in this repository, a crate already in
   `Cargo.toml`, a new well-maintained crate, and only then code of your own.
 - Never add a crate without asking first (and checking its license, maintenance and security
-  history), and never use one without reading its documentation.
+  history), and never use one without reading its documentation for the version in `Cargo.lock`,
+  never from memory.
 
 ## After implementing
 
-- All of these must pass (`mise install` provides the toolchain):
+- All of these must pass, as in CI (`mise install` provides the toolchain):
 
   ```sh
   cargo fmt --check
-  cargo clippy --all-targets -- -D warnings
-  cargo test
+  cargo clippy --locked --all-targets -- -D warnings
+  cargo test --locked
+  cargo build --locked --release
   ```
 
 - Run the app and check the change works, including edge cases: `cargo run -- .` in a scratch
@@ -128,6 +138,9 @@ Stupid Simple). When two solutions meet the requirements, pick the simpler one.
 
 - Never edit `README.md` or `AGENTS.md` without the developer's confirmation, and keep them
   consistent with each other and with the code.
+- A change that makes a document wrong includes the proposed edit to it, and a new key goes in
+  the in-app help (`src/ui/help.rs`) and the README together.
+- Commit `Cargo.lock`, and pin exact tool versions in `mise.toml`.
 - Pin GitHub Actions by version tag.
 
 ## Never invent

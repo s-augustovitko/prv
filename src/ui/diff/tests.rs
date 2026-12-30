@@ -3,10 +3,11 @@ use std::collections::HashMap;
 use super::*;
 use ratatui::style::{Color, Modifier, Style};
 
-use crate::app::{App, Screen};
+use crate::app::screen::Screen;
+use crate::app::{App, Focus};
 use crate::diff::{FileContent, StagedSplit};
 use crate::review::Tab;
-use crate::test_support::{TempDir, file, hunk};
+use crate::test_support::{TempDir, file, hunk, string_set};
 use crate::ui::test_helpers::{
     app, diff_texts, draw_app, grouped, local_review, review_state_ref, review_state_with,
     reviewing, state_mut, texts,
@@ -97,7 +98,7 @@ fn diff_lines_have_old_and_new_line_numbers() {
 fn diff_scroll_starts_the_window_lower() {
     let dir = TempDir::new();
     let mut app = reviewing(&dir);
-    state_mut(&mut app).diff_scroll = 2;
+    state_mut(&mut app).diff_scroll.line = 2;
     assert_eq!(diff_texts(&app, 2, 80), ["1   │ -old", "  1 │ +new"]);
     assert_eq!(diff_texts(&app, 0, 80), Vec::<String>::new());
 }
@@ -129,7 +130,7 @@ fn line_number_columns_fit_the_largest_number() {
 fn diff_scroll_past_the_end_shows_the_last_line() {
     let dir = TempDir::new();
     let mut app = reviewing(&dir);
-    state_mut(&mut app).diff_scroll = 99;
+    state_mut(&mut app).diff_scroll.line = 99;
     assert_eq!(diff_texts(&app, 5, 80), ["2 2 │  same    x"]);
 }
 
@@ -137,12 +138,12 @@ fn diff_scroll_past_the_end_shows_the_last_line() {
 fn sideways_scroll_moves_the_text_but_not_the_line_numbers() {
     let dir = TempDir::new();
     let mut app = reviewing(&dir);
-    state_mut(&mut app).diff_hscroll = 1;
+    state_mut(&mut app).diff_scroll.column = 1;
     assert_eq!(
         diff_texts(&app, 5, 80)[2..],
         ["1   │ old", "  1 │ new", "2 2 │ same    x"]
     );
-    state_mut(&mut app).diff_hscroll = 50;
+    state_mut(&mut app).diff_scroll.column = 50;
     assert_eq!(diff_texts(&app, 5, 80)[2], "1   │");
 }
 
@@ -178,9 +179,9 @@ fn diff_shows_the_scroll_position() {
     let dir = TempDir::new();
     let mut app = reviewing(&dir);
     assert!(draw_app(&app, 100, 12).text().contains(" line 1/5 "));
-    state_mut(&mut app).diff_scroll = 2;
+    state_mut(&mut app).diff_scroll.line = 2;
     assert!(draw_app(&app, 100, 12).text().contains(" line 3/5 "));
-    state_mut(&mut app).diff_scroll = 99;
+    state_mut(&mut app).diff_scroll.line = 99;
     assert!(draw_app(&app, 100, 12).text().contains(" line 5/5 "));
     state_mut(&mut app).tab = Tab::Unit;
     assert!(!draw_app(&app, 100, 12).text().contains(" line "));
@@ -193,7 +194,7 @@ fn selected_group_shows_every_file_with_a_separator() {
     let text = draw_app(&app, 100, 16).text();
     assert!(text.contains(" Core logic · 2 files "), "{text}");
     let state = review_state_ref(&app);
-    let lines = visible_diff_lines(state, &state.diff_layout(), 20, 30);
+    let lines = visible_diff_lines(state, &state.diff_panes()[0], 20, 30);
     assert_eq!(
         texts(&lines),
         [
@@ -209,7 +210,7 @@ fn selected_group_shows_every_file_with_a_separator() {
             "? unchecked: Ollama down",
         ]
     );
-    assert_eq!(lines.len(), state.diff_line_count());
+    assert_eq!(lines.len(), state.diff_panes()[0].lines.len());
     for separator in [&lines[0], &lines[6]] {
         assert_eq!(separator.style.bg, Some(Color::Cyan));
         assert_eq!(separator.width(), 30);
@@ -220,7 +221,7 @@ fn selected_group_shows_every_file_with_a_separator() {
 fn group_diff_scrolls_across_separators() {
     let dir = TempDir::new();
     let mut app = grouped(&dir);
-    state_mut(&mut app).diff_scroll = 5;
+    state_mut(&mut app).diff_scroll.line = 5;
     assert_eq!(diff_texts(&app, 2, 30), ["2 2 │  same    x", " src/b.rs"]);
 }
 
@@ -230,7 +231,7 @@ fn diff_title_names_the_file_folder_or_group() {
     let mut app = grouped(&dir);
     let title = |app: &App| {
         let state = review_state_ref(app);
-        diff_title(state, &state.selected_files())
+        diff_title(state, &state.diff_panes()[0])
     };
     assert_eq!(title(&app), " Core logic · 2 files ");
     state_mut(&mut app).selected = 1;
@@ -328,7 +329,7 @@ fn highlighting_falls_back_when_lowercase_moves_char_boundaries() {
 fn headers_scroll_sideways_with_the_code() {
     let dir = TempDir::new();
     let mut app = reviewing(&dir);
-    state_mut(&mut app).diff_hscroll = 3;
+    state_mut(&mut app).diff_scroll.column = 3;
     assert_eq!(diff_texts(&app, 2, 80)[1], "-1 +1 @@ fn main()");
 }
 
@@ -352,35 +353,146 @@ fn unread_untracked_files_say_why() {
     );
 }
 
-#[test]
-fn a_partly_staged_file_shows_unstaged_then_staged_sections() {
-    let dir = TempDir::new();
-    let mut app = local_review(&dir, |pr| {
+/// The sample local changes with `src/b.rs` partly staged, and selected.
+fn partly_staged(dir: &TempDir) -> App {
+    let mut app = local_review(dir, |pr| {
         let split = StagedSplit {
             staged: vec![hunk("@@ -1 +1 @@", &["-old", "+new"])],
             unstaged: vec![hunk("@@ -120 +120 @@", &["+second"])],
         };
+        pr.partly_staged = string_set(&["src/b.rs"]);
         pr.split_hunks = HashMap::from([("src/b.rs".to_string(), split)]);
     });
     state_mut(&mut app).selected = 3;
-    assert_eq!(
-        diff_texts(&app, 10, 80),
-        [
-            "Unstaged changes",
-            "@@ -120 +120 @@",
-            "    120 │ +second",
-            "Staged changes",
-            "@@ -1 +1 @@",
-            "  1     │ -old",
-            "      1 │ +new",
-            "? unchecked: Ollama down",
-        ]
+    app
+}
+
+/// The rows of the diff panel, without the file list left of it.
+fn diff_rows(app: &App) -> Vec<String> {
+    let rows = draw_app(app, 100, 15).rows();
+    let right = |row: &String| row.chars().skip(32).collect::<String>();
+    rows[2..13].iter().map(right).collect()
+}
+
+#[test]
+fn unstaged_changes_are_drawn_in_a_box_above_the_staged_ones() {
+    let dir = TempDir::new();
+    let mut app = partly_staged(&dir);
+    state_mut(&mut app).staged_scroll.line = 1;
+    let rows = diff_rows(&app);
+    for (row, want) in [
+        (0, "┌ Unstaged changes · src/b.rs ─"),
+        (1, "│@@ -120 +120 @@ "),
+        (2, "│    120 │ +second "),
+        (6, "┌ Staged changes · src/b.rs ─"),
+        (7, "│1   │ -old "),
+        (8, "│  1 │ +new "),
+        (9, "│? unchecked: Ollama down "),
+    ] {
+        assert!(rows[row].starts_with(want), "{want}: {rows:#?}");
+    }
+    assert!(rows[5].ends_with(" line 1/2 ┘"), "{rows:#?}");
+    assert!(rows[10].ends_with(" line 2/4 ┘"), "{rows:#?}");
+}
+
+#[test]
+fn a_staged_file_fills_the_panel_with_one_box() {
+    let dir = TempDir::new();
+    let mut app = local_review(&dir, |_| {});
+    state_mut(&mut app).selected = 2;
+    let rows = diff_rows(&app);
+    assert!(
+        rows[0].starts_with("┌ Staged changes · src/a.rs ─"),
+        "{rows:#?}"
     );
-    let screenshot = draw_app(&app, 100, 20);
-    assert_eq!(screenshot.style_of("Staged changes").fg, Some(Color::Green));
-    assert_eq!(
-        screenshot.style_of("Unstaged changes").fg,
-        Some(Color::Reset)
+    assert_eq!(rows.iter().filter(|row| row.starts_with('┌')).count(), 1);
+    state_mut(&mut app).selected = 3;
+    let rows = diff_rows(&app);
+    assert!(
+        rows[0].starts_with("┌ Unstaged changes · src/b.rs ─"),
+        "{rows:#?}"
     );
-    assert_eq!(screenshot.style_of("+second").fg, Some(Color::Green));
+}
+
+#[test]
+fn box_titles_count_the_files_with_changes_on_their_side() {
+    let dir = TempDir::new();
+    let mut app = partly_staged(&dir);
+    state_mut(&mut app).selected = 0;
+    let rows = diff_rows(&app);
+    assert!(
+        rows[0].starts_with("┌ Unstaged changes · / · 2 files ─"),
+        "{rows:#?}"
+    );
+    assert!(
+        rows[6].starts_with("┌ Staged changes · / · 2 files ─"),
+        "{rows:#?}"
+    );
+    state_mut(&mut app).selected = 1;
+    let rows = diff_rows(&app);
+    assert!(
+        rows[0].starts_with("┌ Unstaged changes · src · 1 file ─"),
+        "{rows:#?}"
+    );
+}
+
+#[test]
+fn only_the_focused_box_has_a_green_border() {
+    let dir = TempDir::new();
+    let mut app = partly_staged(&dir);
+    for (focus, unstaged, staged) in [
+        (Focus::Files, Color::DarkGray, Color::DarkGray),
+        (Focus::Diff, Color::Green, Color::DarkGray),
+        (Focus::StagedDiff, Color::DarkGray, Color::Green),
+    ] {
+        app.focus = focus;
+        let screenshot = draw_app(&app, 100, 20);
+        let border = |title: &str| screenshot.style_of(title).fg;
+        assert_eq!(border("Unstaged changes"), Some(unstaged), "{focus:?}");
+        assert_eq!(border("Staged changes"), Some(staged), "{focus:?}");
+    }
+}
+
+#[test]
+fn the_search_box_is_under_the_last_box_and_counts_both() {
+    let dir = TempDir::new();
+    let mut app = partly_staged(&dir);
+    state_mut(&mut app).search = "@@".to_string();
+    let rows = diff_rows(&app);
+    assert!(rows[10].contains(" /@@  2 matches "), "{rows:#?}");
+    assert!(!rows[5].contains("matches"), "{rows:#?}");
+}
+
+#[test]
+fn split_boxes_are_drawn_on_tiny_terminals() {
+    let dir = TempDir::new();
+    let app = partly_staged(&dir);
+    for (width, height) in [(1, 1), (10, 4), (40, 6), (80, 7)] {
+        draw_app(&app, width, height);
+    }
+}
+
+#[test]
+fn a_side_without_text_changes_says_what_changed() {
+    let mut renamed = file(
+        "new.rs",
+        FileContent::Hunks(vec![hunk("@@ -1 +1 @@", &["+b"])]),
+    );
+    renamed.old_path = Some("old.rs".to_string());
+    let kept = file(
+        "a.rs",
+        FileContent::Hunks(vec![hunk("@@ -1 +1 @@", &["+b"])]),
+    );
+    for (diff, stage, want) in [
+        (&renamed, Stage::Staged, "renamed from old.rs"),
+        (&renamed, Stage::Unstaged, "no content changes"),
+        (&kept, Stage::Staged, "no content changes"),
+    ] {
+        assert_eq!(
+            stage_description(diff, stage),
+            want,
+            "{} {stage:?}",
+            diff.path
+        );
+    }
 }

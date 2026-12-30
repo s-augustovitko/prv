@@ -9,6 +9,7 @@ use crate::check::MAX_HUNK_BYTES;
 use crate::github::{PrListing, PullRequest};
 use crate::grouping::Group;
 use crate::local::watch::Change;
+use crate::runner::locked;
 
 /// Reported when a task panics, so nothing waits forever for its result.
 pub const TASK_CRASHED: &str = "the task crashed";
@@ -65,7 +66,7 @@ impl CheckSlots {
 
     /// Waits for a free slot; it is freed again when the returned guard is dropped.
     fn take(&self) -> TakenSlot<'_> {
-        let taken = self.taken.lock().unwrap_or_else(PoisonError::into_inner);
+        let taken = locked(&self.taken);
         let mut taken = self
             .freed
             .wait_while(taken, |taken| *taken >= self.limit)
@@ -79,7 +80,7 @@ struct TakenSlot<'a>(&'a CheckSlots);
 
 impl Drop for TakenSlot<'_> {
     fn drop(&mut self) {
-        *self.0.taken.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
+        *locked(&self.0.taken) -= 1;
         self.0.freed.notify_one();
     }
 }
@@ -140,7 +141,7 @@ impl CheckWorkers {
                     batch.iter().any(|job| job.generation != generation)
                 };
                 loop {
-                    let Some(batch) = queue.lock().ok().and_then(|mut q| q.pop_front()) else {
+                    let Some(batch) = locked(&queue).pop_front() else {
                         return;
                     };
                     if is_stale(&batch) {

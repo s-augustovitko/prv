@@ -2,16 +2,19 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::api_client::api_key_state;
 use crate::category::TestFolders;
 use crate::check::CheckProvider;
 use crate::grouping::{GroupingProvider, PromptLimits};
 use crate::local::UntrackedLimits;
 use crate::verdict::Thresholds;
 use file::{read_config_file, setting_name};
-use parse::{as_percent, name_list, percentage, positive_number, seconds};
+use limits::{count, prompt_limits, timeout, untracked_limits};
+use parse::{as_percent, name_list, percentage};
 use providers::{check_provider, grouping_provider};
 
 mod file;
+mod limits;
 mod parse;
 mod providers;
 
@@ -20,8 +23,6 @@ const DEFAULT_CLOUD_HOST: &str = "https://ollama.com";
 const DEFAULT_MODEL: &str = "clef";
 const DEFAULT_CHECK_WORKERS: usize = 4;
 const DEFAULT_CHECK_BATCH_SIZE: usize = 10;
-/// A local model's first load is slow, and so is grouping a big PR.
-const DEFAULT_TIMEOUT: Duration = Duration::from_secs(180);
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Provider {
@@ -68,76 +69,23 @@ impl Config {
                 .map(|v| v.trim().to_string())
                 .filter(|v| !v.is_empty())
         };
-        let host = |key: &str, default: &str| {
-            value(key)
-                .unwrap_or_else(|| default.to_string())
-                .trim_end_matches('/')
-                .to_string()
-        };
-
-        let provider = match value("DECISION_DEFAULT").map(|v| v.to_lowercase()) {
-            None => Provider::Local,
-            Some(v) if v == "local" => Provider::Local,
-            Some(v) if v == "cloud" => Provider::Cloud,
-            Some(v) => {
-                let name = setting_name("DECISION_DEFAULT");
-                return Err(format!("{name} must be local or cloud, got {v:?}"));
-            }
-        };
-        let (host, api_key) = match provider {
-            Provider::Local => (
-                host("DECISION_LOCAL_HOST", DEFAULT_LOCAL_HOST),
-                String::new(),
-            ),
-            Provider::Cloud => (
-                host("DECISION_CLOUD_HOST", DEFAULT_CLOUD_HOST),
-                value("DECISION_API_KEY").unwrap_or_default(),
-            ),
-        };
+        let decision = decision_server(&value)?;
         let thresholds = thresholds(&value)?;
-        let limit = |key: &str| {
-            value(key)
-                .map(|v| positive_number(&setting_name(key), &v))
-                .transpose()
-        };
-        let timeout =
-            |key: &str| value(key).map_or(Ok(DEFAULT_TIMEOUT), |v| seconds(&setting_name(key), &v));
-        let check_timeout = timeout("CHECK_TIMEOUT_SECONDS")?;
-        let grouping_timeout = timeout("GROUPING_TIMEOUT_SECONDS")?;
-        let check = check_provider(&value, check_timeout)?;
-        let grouping = grouping_provider(&value, grouping_timeout)?;
-        let count = |key: &str, default: usize| match limit(key)? {
-            Some(number) => usize::try_from(number)
-                .map_err(|_| format!("{} is too big, got {number}", setting_name(key))),
-            None => Ok(default),
-        };
-        let untracked_defaults = UntrackedLimits::default();
-        let untracked_limits = UntrackedLimits {
-            listed: count("MAX_UNTRACKED_LISTED", untracked_defaults.listed)?,
-            read_files: count("MAX_UNTRACKED_FILES", untracked_defaults.read_files)?,
-            read_bytes: limit("MAX_UNTRACKED_TOTAL_BYTES")?
-                .unwrap_or(untracked_defaults.read_bytes),
-        };
-        let prompt_defaults = PromptLimits::default();
-        let prompt_limits = PromptLimits {
-            files: count("GROUPING_MAX_FILES", prompt_defaults.files)?,
-            chars: count("GROUPING_MAX_CHARS", prompt_defaults.chars)?,
-        };
-        let test_folders = test_folders(&value)?;
-
+        let check_timeout = timeout(&value, "CHECK_TIMEOUT_SECONDS")?;
+        let grouping_timeout = timeout(&value, "GROUPING_TIMEOUT_SECONDS")?;
         Ok(Config {
-            provider,
-            host,
-            api_key,
+            provider: decision.provider,
+            host: decision.host,
+            api_key: decision.api_key,
             model: value("DECISION_MODEL").unwrap_or_else(|| DEFAULT_MODEL.to_string()),
             thresholds,
-            check,
-            grouping,
-            untracked_limits,
-            prompt_limits,
-            test_folders,
-            check_workers: count("CHECK_WORKERS", DEFAULT_CHECK_WORKERS)?,
-            check_batch_size: count("CHECK_BATCH_SIZE", DEFAULT_CHECK_BATCH_SIZE)?,
+            check: check_provider(&value, check_timeout)?,
+            grouping: grouping_provider(&value, grouping_timeout)?,
+            untracked_limits: untracked_limits(&value)?,
+            prompt_limits: prompt_limits(&value)?,
+            test_folders: test_folders(&value)?,
+            check_workers: count(&value, "CHECK_WORKERS", DEFAULT_CHECK_WORKERS)?,
+            check_batch_size: count(&value, "CHECK_BATCH_SIZE", DEFAULT_CHECK_BATCH_SIZE)?,
             check_timeout,
         })
     }
@@ -161,6 +109,40 @@ impl Config {
                 .filter(|value| !value.trim().is_empty())
                 .or_else(|| user_vars.get(key).cloned())
         })
+    }
+}
+
+/// The Ollama the decision model runs on.
+struct DecisionServer {
+    provider: Provider,
+    host: String,
+    api_key: String,
+}
+
+/// The Ollama `DECISION_DEFAULT` picks, the local one by default.
+fn decision_server(value: &dyn Fn(&str) -> Option<String>) -> Result<DecisionServer, String> {
+    let host = |key: &str, default: &str| {
+        let host = value(key).unwrap_or_else(|| default.to_string());
+        host.trim_end_matches('/').to_string()
+    };
+    match value("DECISION_DEFAULT")
+        .map(|v| v.to_lowercase())
+        .as_deref()
+    {
+        None | Some("local") => Ok(DecisionServer {
+            provider: Provider::Local,
+            host: host("DECISION_LOCAL_HOST", DEFAULT_LOCAL_HOST),
+            api_key: String::new(),
+        }),
+        Some("cloud") => Ok(DecisionServer {
+            provider: Provider::Cloud,
+            host: host("DECISION_CLOUD_HOST", DEFAULT_CLOUD_HOST),
+            api_key: value("DECISION_API_KEY").unwrap_or_default(),
+        }),
+        Some(other) => Err(format!(
+            "{} must be local or cloud, got {other:?}",
+            setting_name("DECISION_DEFAULT")
+        )),
     }
 }
 
@@ -215,15 +197,10 @@ fn test_folders(value: &dyn Fn(&str) -> Option<String>) -> Result<TestFolders, S
 /// Shows whether an API key is set without showing the key.
 impl std::fmt::Debug for Config {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let api_key = if self.api_key.is_empty() {
-            "empty"
-        } else {
-            "set"
-        };
         f.debug_struct("Config")
             .field("provider", &self.provider)
             .field("host", &self.host)
-            .field("api_key", &api_key)
+            .field("api_key", &api_key_state(&self.api_key))
             .field("model", &self.model)
             .field("thresholds", &self.thresholds)
             .field("check", &self.check)
@@ -248,9 +225,8 @@ pub fn user_config_dir(get: impl Fn(&str) -> Option<String>) -> Option<PathBuf> 
         .map(|home| PathBuf::from(home).join(".config/prv"))
 }
 
-/// Environment variables from before the decision and check settings were renamed, with their
-/// new names; a set one stops the app, so its value is not silently lost. `OLLAMA_API_KEY` is
-/// left out because Ollama's own tools read it too.
+/// Old names of renamed environment variables, with their new names: a set one stops the app, so
+/// its value is not lost. Not `OLLAMA_API_KEY`, which Ollama's own tools read too.
 const RENAMED_VARIABLES: [(&str, &str); 6] = [
     ("OLLAMA_DEFAULT", "DECISION_DEFAULT"),
     ("OLLAMA_LOCAL_HOST", "DECISION_LOCAL_HOST"),

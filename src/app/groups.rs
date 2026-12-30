@@ -144,8 +144,7 @@ fn show_groups(state: &mut ReviewState, groups: Vec<Group>) {
     state.groups = Some(groups);
     state.collapsed.retain(Row::is_ungrouped_folder);
     state.selected = 0;
-    state.diff_scroll = 0;
-    state.diff_hscroll = 0;
+    state.reset_scroll();
 }
 
 #[cfg(test)]

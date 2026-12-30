@@ -19,7 +19,7 @@ fn request_body_asks_the_noop_question_about_the_hunk() {
 #[test]
 fn ok_response_gives_the_probability() {
     let body = r#"{"answers":{"is_noop":{"noul":0.25}}}"#;
-    assert_eq!(parse_probability(200, body), Ok(0.25));
+    assert_eq!(parse_probability("clef", 200, body), Ok(0.25));
 }
 
 #[test]
@@ -31,7 +31,7 @@ fn ok_response_without_a_probability_is_unexpected() {
         r#"{"answers":{"is_noop":{"noul":"high"}}}"#,
     ] {
         assert_eq!(
-            parse_probability(200, body),
+            parse_probability("clef", 200, body),
             Err(UNEXPECTED_RESPONSE.to_string()),
             "{body}"
         );
@@ -46,7 +46,7 @@ fn known_error_statuses_have_friendly_messages() {
         (404, "Ollama: model not found (run `ollama pull clef`)"),
     ] {
         assert_eq!(
-            parse_probability(status, ""),
+            parse_probability("clef", status, ""),
             Err(message.to_string()),
             "status {status}"
         );
@@ -61,7 +61,7 @@ fn other_statuses_show_the_error_field_or_the_body() {
         (500, r#"{"error":42}"#, r#"Ollama error 500: {"error":42}"#),
     ] {
         assert_eq!(
-            parse_probability(status, body),
+            parse_probability("clef", status, body),
             Err(message.to_string()),
             "status {status}, body {body}"
         );
@@ -142,7 +142,7 @@ fn client_reports_a_cut_off_response() {
 #[test]
 fn long_error_bodies_are_cut_to_one_short_line() {
     let page = format!("<html>{}\n<body>more</body>", "x".repeat(300));
-    let error = parse_probability(502, &page).unwrap_err();
+    let error = parse_probability("clef", 502, &page).unwrap_err();
     assert!(!error.contains('\n'), "{error}");
     assert!(error.ends_with('…'), "{error}");
     assert_eq!(
@@ -151,4 +151,14 @@ fn long_error_bodies_are_cut_to_one_short_line() {
     );
     assert_eq!(first_line("  short  "), "short");
     assert_eq!(first_line(""), "");
+}
+
+#[test]
+fn a_missing_model_error_names_the_configured_model() {
+    let (host, _request) = serve_once(http_response("404 Not Found", ""));
+    let client = DecisionClient::new(&host, "", "my-model", TIMEOUT);
+    assert_eq!(
+        client.noop_probability("a.rs", "@@ -1 +1 @@"),
+        Err("Ollama: model not found (run `ollama pull my-model`)".to_string())
+    );
 }

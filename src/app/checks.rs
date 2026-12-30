@@ -6,6 +6,7 @@ use crate::config::{Config, Provider};
 use crate::diff::{FileContent, FileDiff};
 use crate::github::source::Source;
 use crate::review::ReviewState;
+use crate::review::diff_layout::{DiffLine, Stage};
 use crate::store::{CachedCheck, CheckCache, Checker, cache_key, unix_now};
 use crate::verdict::{Verdict, verdict_from_probability};
 use crate::worker::HunkJob;
@@ -249,17 +250,27 @@ pub(super) struct Classified {
     pub(super) cached_keys: HashSet<String>,
 }
 
-/// Changes the verdicts but keeps the selected row and the first diff line on screen, so the
+/// Changes the verdicts but keeps the selected row and the first line of each diff box, so the
 /// view does not jump while checks finish.
 fn change_verdicts(state: &mut ReviewState, change: impl FnOnce(&mut Vec<Vec<Verdict>>)) {
     let selected = selected_row(state);
-    let top = state.diff_layout().get(state.diff_scroll).copied();
+    let top_lines: Vec<(Option<Stage>, DiffLine)> = state
+        .diff_panes()
+        .iter()
+        .filter_map(|pane| {
+            let top = pane.lines.get(state.scroll(pane.stage).line)?;
+            Some((pane.stage, *top))
+        })
+        .collect();
     change(&mut state.verdicts);
     keep_selection(state, selected.as_ref());
-    if let Some(top) = top
-        && let Some(index) = state.diff_layout().iter().position(|&line| line == top)
-    {
-        state.diff_scroll = index;
+    let panes = state.diff_panes();
+    for (stage, top) in top_lines {
+        if let Some(pane) = panes.iter().find(|pane| pane.stage == stage)
+            && let Some(index) = pane.lines.iter().position(|&line| line == top)
+        {
+            state.scroll_mut(stage).line = index;
+        }
     }
 }
 
